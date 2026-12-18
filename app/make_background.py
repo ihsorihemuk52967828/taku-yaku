@@ -55,14 +55,14 @@ def draw(scale):
     d.polygon([(s(402), y - s(17)), (s(436), y), (s(402), y + s(17))], fill="#1f5fbf")
     text_at(190, 300, "まず、こちらを", 17, "#1f5fbf")
     text_at(530, 300, "こちらへ", 17, "#1f5fbf")
-    text_at(360, 300, "困ったら、下の説明書を", 15, "#5a6474")
 
     # ②③ 次の手順
-    d.rounded_rectangle([s(60), s(424), s(660), s(500)], radius=s(12),
+    d.rounded_rectangle([s(60), s(415), s(660), s(512)], radius=s(12),
                         fill="#ffffff", outline="#d5dae3", width=s(2))
-    center(446, "② Applications の「宅訳」を開いてください", 16, "#1d2330")
-    center(472, "③ 初回だけ「セットアップを開始」を押してください（約6GB）", 15, "#1d2330")
+    center(435, "② Applications の「宅訳」を開いてください", 16, "#1d2330")
+    center(460, "③ 初回だけ「セットアップを開始」を押してください（約6GB）", 15, "#1d2330")
 
+    center(488, "「検証できません」と出たら、説明書の手順で「このまま開く」を押してください", 13, "#a33b2e")
     return img
 
 

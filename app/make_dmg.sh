@@ -97,7 +97,7 @@ create-dmg \
   --icon-size 96 --text-size 14 \
   --icon "宅訳.app" 190 215 \
   --app-drop-link 530 215 \
-  --icon "はじめにお読みください.txt" 360 350 \
+  --icon "はじめにお読みください.txt" 360 330 \
   --hide-extension "宅訳.app" \
   ${VOLICON_ARGS[@]+"${VOLICON_ARGS[@]}"} \
   --no-internet-enable \
