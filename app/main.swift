@@ -1,4 +1,4 @@
-// Uchi訳.app
+// 宅訳.app
 // 英文論文PDFを、翻訳（PLaMo）→点検（逆翻訳照合）→LLM判定の順に
 // 対話的に処理する小さなアプリケーション。
 // 実体は ~/pdf-translate/pipeline.py で、このアプリは画面と入出力だけを持つ。
@@ -90,16 +90,16 @@ var glossaryPath: String { home + "/pdf-translate/glossary.tsv"}
 
 func buildMenu() {
 let mainMenu = NSMenu()
-// アプリメニュー（メニューバーの「Uchi訳」）
+// アプリメニュー（メニューバーの「宅訳」）
 let appItem = NSMenuItem()
 mainMenu.addItem(appItem)
-let appMenu = NSMenu(title: "Uchi訳")
+let appMenu = NSMenu(title: "宅訳")
 appItem.submenu = appMenu
-appMenu.addItem(NSMenuItem(title: "Uchi訳について", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
+appMenu.addItem(NSMenuItem(title: "宅訳について", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
 appMenu.addItem(NSMenuItem.separator())
-appMenu.addItem(NSMenuItem(title: "Uchi訳を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+appMenu.addItem(NSMenuItem(title: "宅訳を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
 appMenu.addItem(NSMenuItem.separator())
-appMenu.addItem(NSMenuItem(title: "Uchi訳を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+appMenu.addItem(NSMenuItem(title: "宅訳を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 // 編集メニュー（記録のコピー用）
 let editItem = NSMenuItem()
 mainMenu.addItem(editItem)
@@ -184,7 +184,7 @@ let rect = NSRect(x: 0, y: 0, width: 780, height: 760)
 window = NSWindow(contentRect: rect,
 styleMask: [.titled, .closable, .miniaturizable, .resizable],
 backing: .buffered, defer: false)
-window.title = "Uchi訳"
+window.title = "宅訳"
 window.center()
 
 let drop = DropView(frame: rect)

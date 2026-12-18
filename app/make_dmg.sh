@@ -1,11 +1,11 @@
 #!/bin/bash
-# Uchi訳 dmg ファイルを作ります（ドラッグ導入の形）。
-# 先に build.sh で Uchi訳.app を作っておいてください。
+# 宅訳 dmg ファイルを作ります（ドラッグ導入の形）。
+# 先に build.sh で 宅訳.app を作っておいてください。
 # 必要なもの: create-dmg（brew install create-dmg）
 #
 # dmg を開いたときの見え方（背景画像 dmg-background.png で案内）:
-#   ①「Uchi訳」を「Applications」へドラッグ
-#   ② Applications の「Uchi訳」を開く
+#   ①「宅訳」を「Applications」へドラッグ
+#   ② Applications の「宅訳」を開く
 #   ③ 初回だけ、画面の「セットアップを開始」を押す
 # アプリ内には翻訳スクリプト一式とセットアップが同梱されており、
 # 初回セットアップで Python環境・LM Studio（画面なし版 llmster）・
@@ -13,9 +13,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="Uchi訳.app"
-DMG="Uchi訳.dmg"
-STAGE="$(mktemp -d /tmp/uchi-yaku-dmg.XXXXXX)"
+APP="宅訳.app"
+DMG="宅訳.dmg"
+STAGE="$(mktemp -d /tmp/taku-yaku-dmg.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 
 command -v create-dmg >/dev/null || {
@@ -53,15 +53,15 @@ mkdir -p "$SRC"
 cp -R "$APP" "$SRC/"
 
 cat > "$SRC/はじめにお読みください.txt" <<'EOF'
-Uchi訳 インストール
+宅訳 インストール
 
-1. 「Uchi訳」を「Applications」へドラッグしてください。
-2. Applications の「Uchi訳」を開いてください。
+1. 「宅訳」を「Applications」へドラッグしてください。
+2. Applications の「宅訳」を開いてください。
    「検証できません」と出て開けない場合は、次の順にしてください。
    (a) その画面を閉じます。
    (b) アップルメニュー →「システム設定」→「プライバシーと
        セキュリティ」を開きます。
-   (c) 下の方にある「Uchi訳」の「このまま開く」を押します
+   (c) 下の方にある「宅訳」の「このまま開く」を押します
        （最初の1回だけです）。
 3. 初回だけ、画面右上の「セットアップを開始」を押してください。
    翻訳スクリプト、Python環境、LM Studio（画面なし版）、
@@ -88,17 +88,17 @@ if [ -f "$APP/Contents/Resources/AppIcon.icns" ]; then
 fi
 
 # 開いたままの同名ボリュームがあると作り直しに失敗する
-hdiutil detach "/Volumes/Uchi訳" -force >/dev/null 2>&1 || true
+hdiutil detach "/Volumes/宅訳" -force >/dev/null 2>&1 || true
 rm -f "$DMG"
 create-dmg \
-  --volname "Uchi訳" \
+  --volname "宅訳" \
   --background "$BACKGROUND" \
   --window-pos 200 100 --window-size 720 610 \
   --icon-size 96 --text-size 14 \
-  --icon "Uchi訳.app" 190 215 \
+  --icon "宅訳.app" 190 215 \
   --app-drop-link 530 215 \
   --icon "はじめにお読みください.txt" 360 350 \
-  --hide-extension "Uchi訳.app" \
+  --hide-extension "宅訳.app" \
   ${VOLICON_ARGS[@]+"${VOLICON_ARGS[@]}"} \
   --no-internet-enable \
   "$DMG" "$SRC" > /tmp/uchi-create-dmg.log 2>&1 || {
@@ -109,7 +109,7 @@ create-dmg \
 
 # create-dmg の作業用ボリューム（/Volumes/dmg.XXXXXX）が残っていたら取り出す
 for v in /Volumes/dmg.*; do
-  if [ -d "$v/Uchi訳.app" ]; then
+  if [ -d "$v/宅訳.app" ]; then
     hdiutil detach "$v" -force >/dev/null 2>&1 || true
   fi
 done
@@ -118,5 +118,5 @@ echo "完成しました: $PWD/$DMG"
 ls -lh "$DMG"
 echo "中身:"
 hdiutil attach -nobrowse -readonly "$DMG" >/dev/null
-ls -a "/Volumes/Uchi訳"
-hdiutil detach "/Volumes/Uchi訳" >/dev/null
+ls -a "/Volumes/宅訳"
+hdiutil detach "/Volumes/宅訳" >/dev/null

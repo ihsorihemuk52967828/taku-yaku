@@ -3,17 +3,17 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Uchi訳</string>
+	<string>宅訳</string>
 	<key>CFBundleDisplayName</key>
-	<string>Uchi訳</string>
+	<string>宅訳</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.uchi-yaku</string>
+	<string>local.taku-yaku</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.1</string>
+	<string>0.2.2</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>

@@ -1,8 +1,8 @@
 #!/bin/bash
-# Uchi訳 前提一式インストーラ
+# 宅訳 前提一式インストーラ
 #
 # ダブルクリックで、次をまとめて用意します。
-#   1. Uchi訳.app を /Applications へ
+#   1. 宅訳.app を /Applications へ
 #   2. 翻訳スクリプト一式を ~/pdf-translate へ
 #   3. Python仮想環境 ~/venvs/pdf-translate（PyMuPDF入り）
 #   4. LM Studio（画面なし版 llmster。既にあればそれを使う）
@@ -39,8 +39,8 @@ for arg in "$@"; do
 done
 
 # 同梱物の場所（アプリ内では Contents/Resources/payload/、
-# dmg内では隠しフォルダ .payload/ と .Uchi訳.app、
-# リポジトリ内では親フォルダと Uchi訳.app）
+# dmg内では隠しフォルダ .payload/ と .宅訳.app、
+# リポジトリ内では親フォルダと 宅訳.app）
 if [ -f "$HERE/payload/pipeline.py" ] && [ "$(basename "$HERE")" = "Resources" ]; then
   PAYLOAD="$HERE/payload"
 elif [ -f "$HERE/.payload/pipeline.py" ]; then
@@ -52,12 +52,12 @@ elif [ -f "$HERE/../pipeline.py" ]; then
 else
   PAYLOAD=""
 fi
-if [[ "$HERE" == *"/Uchi訳.app/Contents/Resources" ]]; then
+if [[ "$HERE" == *"/宅訳.app/Contents/Resources" ]]; then
   APP_SRC="$(cd "$HERE/../.." && pwd)"
-elif [ -d "$HERE/.Uchi訳.app" ]; then
-  APP_SRC="$HERE/.Uchi訳.app"
-elif [ -d "$HERE/Uchi訳.app" ]; then
-  APP_SRC="$HERE/Uchi訳.app"
+elif [ -d "$HERE/.宅訳.app" ]; then
+  APP_SRC="$HERE/.宅訳.app"
+elif [ -d "$HERE/宅訳.app" ]; then
+  APP_SRC="$HERE/宅訳.app"
 else
   APP_SRC=""
 fi
@@ -70,10 +70,10 @@ die()  { printf '\n止めました: %s\n' "$*"; printf '直したら、このイ
 # 記録（--check では書かない）
 if [ "$CHECK_ONLY" -eq 0 ]; then
   mkdir -p "$HOME/Library/Logs"
-  exec > >(tee -a "$HOME/Library/Logs/uchi-yaku-install.log") 2>&1
+  exec > >(tee -a "$HOME/Library/Logs/taku-yaku-install.log") 2>&1
 fi
 
-say "Uchi訳 前提一式インストーラ"
+say "宅訳 前提一式インストーラ"
 say "日時: $(date '+%Y-%m-%d %H:%M:%S')"
 
 # ---- 環境確認 ----
@@ -98,13 +98,13 @@ if [ "$FREE_GB" -lt 10 ]; then
   die "空き容量が約${FREE_GB}GBしかありません。モデル等で約6GB使うため、10GB以上の空きを用意してください。"
 fi
 [ -n "$PAYLOAD" ] || die "翻訳スクリプト一式（.payload/pipeline.py）が見つかりません。dmgの中から実行してください。"
-[ -n "$APP_SRC" ] || die "Uchi訳.app が見つかりません。dmgの中から実行してください。"
+[ -n "$APP_SRC" ] || die "宅訳.app が見つかりません。dmgの中から実行してください。"
 
 # ---- --check: 状態表示だけ ----
 if [ "$CHECK_ONLY" -eq 1 ]; then
   say ""
   say "状態確認（何も変更しません）"
-  [ -d "/Applications/Uchi訳.app" ] && say "  アプリ: /Applications/Uchi訳.app あり" || say "  アプリ: まだ入っていません"
+  [ -d "/Applications/宅訳.app" ] && say "  アプリ: /Applications/宅訳.app あり" || say "  アプリ: まだ入っていません"
   [ -f "$DEST_SCRIPTS/pipeline.py" ] && say "  スクリプト: $DEST_SCRIPTS あり" || say "  スクリプト: まだ入っていません"
   if [ -x "$VENV/bin/python" ] && "$VENV/bin/python" -c 'import fitz' >/dev/null 2>&1; then
     say "  Python環境: $VENV（PyMuPDF入り）あり"
@@ -140,15 +140,15 @@ if [ "$ASSUME_YES" -eq 0 ]; then
 fi
 
 # ---- 1. アプリ ----
-step "1/6" "Uchi訳.app を /Applications へ入れます"
-APP_DEST="/Applications/Uchi訳.app"
-if [ "$APP_SRC" = "$APP_DEST" ] || [ "$APP_SRC" = "$HOME/Applications/Uchi訳.app" ]; then
+step "1/6" "宅訳.app を /Applications へ入れます"
+APP_DEST="/Applications/宅訳.app"
+if [ "$APP_SRC" = "$APP_DEST" ] || [ "$APP_SRC" = "$HOME/Applications/宅訳.app" ]; then
   say "アプリは既に $APP_SRC にあります。飛ばします。"
   APP_DEST="$APP_SRC"
 else
-if ! (touch /Applications/.uchi-yaku-write-test 2>/dev/null && rm -f /Applications/.uchi-yaku-write-test); then
+if ! (touch /Applications/.taku-yaku-write-test 2>/dev/null && rm -f /Applications/.taku-yaku-write-test); then
   mkdir -p "$HOME/Applications"
-  APP_DEST="$HOME/Applications/Uchi訳.app"
+  APP_DEST="$HOME/Applications/宅訳.app"
   warn "/Applications へ書けないため、$APP_DEST へ入れます。"
 fi
 if [ -d "$APP_DEST" ]; then
@@ -250,7 +250,7 @@ say "サーバーが応答しました。モデルを読み込みます（少し
 "$LMS" load "$MODEL" --context-length 8192 -y \
   || die "翻訳モデルを読み込めませんでした。メモリ不足の可能性があります。他のアプリを閉じて再実行してください。"
 
-TEST_DIR="$(mktemp -d /tmp/uchi-yaku-test.XXXXXX)"
+TEST_DIR="$(mktemp -d /tmp/taku-yaku-test.XXXXXX)"
 "$VENV/bin/python" - "$TEST_DIR/test.pdf" <<'PYEOF'
 import sys
 import fitz
@@ -268,7 +268,7 @@ if "$VENV/bin/python" "$DEST_SCRIPTS/pipeline.py" "$TEST_DIR/test.pdf" --no-judg
   say "動作確認できました。訳文の冒頭:"
   head -c 400 "$TEST_DIR/test_ja.md"; say ""
 else
-  die "動作確認の翻訳に失敗しました。記録は ~/Library/Logs/uchi-yaku-install.log にあります。"
+  die "動作確認の翻訳に失敗しました。記録は ~/Library/Logs/taku-yaku-install.log にあります。"
 fi
 
 # アプリが次回起動時に「セットアップ済み」と判定するための印
@@ -282,7 +282,7 @@ else
   say "「$APP_DEST」を開き、論文PDFを落として③「翻訳を開始」を押してください。"
 fi
 say "再起動後も、③を押せばサーバーとモデルの読み込みは自動で行います。"
-say "記録: ~/Library/Logs/uchi-yaku-install.log"
+say "記録: ~/Library/Logs/taku-yaku-install.log"
 if [ "$FROM_APP" -eq 0 ]; then
   printf 'Enterキーを押すとこの画面を閉じます。'
   read -r _ || true

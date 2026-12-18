@@ -1,9 +1,9 @@
-# Uchi訳（ローカルLLM）
+# 宅訳（ローカルLLM）
 
 論文・レポートなどのPDF文書を、自分のMac上のローカルLLMで翻訳する道具です。学術的な文書に合わせて調整してあります。
 本文を外部サービスへ送りません。
 
-使うだけの場合は、[Releases](https://github.com/ihsorihemuk52967828/uchi-yaku/releases)から `Uchi訳.dmg` をダウンロードし、「Uchi訳」をApplicationsへドラッグして開いてください。初回だけ「セットアップを開始」を押すと、前提一式（約6GB）を自動で用意します。ダウンロードした場合は、初回に「検証できません」と出ることがあります。システム設定の「プライバシーとセキュリティ」から「このまま開く」を押してください。
+使うだけの場合は、[Releases](https://github.com/ihsorihemuk52967828/taku-yaku/releases)から `宅訳.dmg` をダウンロードし、「宅訳」をApplicationsへドラッグして開いてください。初回だけ「セットアップを開始」を押すと、前提一式（約6GB）を自動で用意します。ダウンロードした場合は、初回に「検証できません」と出ることがあります。システム設定の「プライバシーとセキュリティ」から「このまま開く」を押してください。
 
 - 対応言語は英語（en）、日本語（ja）、中国語（zh）、韓国語（ko）、
   ドイツ語（de）、フランス語（fr）、スペイン語（es）の7言語。
@@ -17,7 +17,7 @@
   あります。
 - 途中で止めても、キャッシュから続きを再開できます。
 
-画面から操作する「Uchi訳.app」（`app/`）と、コマンドラインの
+画面から操作する「宅訳.app」（`app/`）と、コマンドラインの
 両方があります。実体は同じ `pipeline.py` です。
 
 ## 前提
@@ -47,12 +47,12 @@ python3 -m venv ~/venvs/pdf-translate
 ## 配置
 
 このフォルダ一式を `~/pdf-translate/` に置いてください。
-「Uchi訳.app」は `~/pdf-translate/pipeline.py` と
+「宅訳.app」は `~/pdf-translate/pipeline.py` と
 `~/venvs/pdf-translate` の仮想環境を参照します。
 
 別のMacへ入れる場合は、`app/` で `bash build.sh` の後に
-`bash make_dmg.sh` を実行し、できた `Uchi訳.dmg` を渡してください。
-受け取ったMacで「Uchi訳」をApplicationsへドラッグして開き、
+`bash make_dmg.sh` を実行し、できた `宅訳.dmg` を渡してください。
+受け取ったMacで「宅訳」をApplicationsへドラッグして開き、
 初回起動時に画面の「セットアップを開始」を押すと、スクリプト、
 Python環境、LM Studio（画面なし版 llmster）、翻訳モデル（約5.3GB）を
 まとめて用意し、動作確認まで行います。
@@ -63,7 +63,7 @@ Python環境、LM Studio（画面なし版 llmster）、翻訳モデル（約5.3
 ```bash
 cd ~/pdf-translate/app
 bash build.sh
-open Uchi訳.app
+open 宅訳.app
 ```
 
 PDFを画面へ落として「③ 翻訳を開始」を押す形です。画面上部の案内が

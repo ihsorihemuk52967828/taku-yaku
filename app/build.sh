@@ -1,12 +1,12 @@
 #!/bin/bash
-# Uchi訳.app をこのフォルダ内に作成します。
+# 宅訳.app をこのフォルダ内に作成します。
 # 翻訳スクリプト一式と初回セットアップ（install.command）を
 # アプリ内に同梱します。別のMacへはドラッグ導入でき、初回起動時に
 # アプリの画面から前提一式（Python環境・LM Studio・モデル）を用意します。
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="Uchi訳.app"
+APP="宅訳.app"
 
 if ! command -v swiftc >/dev/null 2>&1; then
   echo "swiftc が見つかりません。次を実行してから、もう一度お試しください:"

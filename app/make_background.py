@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Uchi訳 dmg の背景（ドラッグ導入の案内）を作る。
+"""宅訳 dmg の背景（ドラッグ導入の案内）を作る。
 
 使い方: python3 make_background.py
 出力: dmg-background.png（720x520）と dmg-background@2x.png
 アイコン配置（create-dmg 側と合わせること）:
-  Uchi訳.app … 中心 (190, 215)
+  宅訳.app … 中心 (190, 215)
   Applications … 中心 (530, 215)
   はじめにお読みください.txt … 中心 (360, 350)
 """
@@ -42,12 +42,12 @@ def draw(scale):
     def text_at(x, y, text, size, fill):
         d.text((s(x), s(y)), text, font=font(s(size)), fill=fill, anchor="mm")
 
-    center(34, "Uchi訳 インストール", 26, "#1d2330")
+    center(34, "宅訳 インストール", 26, "#1d2330")
 
     # ① バナー
     d.rounded_rectangle([s(60), s(58), s(660), s(108)], radius=s(12),
                         fill="#fff4d6", outline="#e0b84c", width=s(2))
-    center(83, "①「Uchi訳」を「Applications」へドラッグしてください", 20, "#7a5200")
+    center(83, "①「宅訳」を「Applications」へドラッグしてください", 20, "#7a5200")
 
     # ドラッグ方向の矢印
     y = s(215)
@@ -60,7 +60,7 @@ def draw(scale):
     # ②③ 次の手順
     d.rounded_rectangle([s(60), s(424), s(660), s(500)], radius=s(12),
                         fill="#ffffff", outline="#d5dae3", width=s(2))
-    center(446, "② Applications の「Uchi訳」を開いてください", 16, "#1d2330")
+    center(446, "② Applications の「宅訳」を開いてください", 16, "#1d2330")
     center(472, "③ 初回だけ「セットアップを開始」を押してください（約6GB）", 15, "#1d2330")
 
     return img

@@ -1,4 +1,4 @@
-# Uchi訳.app
+# 宅訳.app
 
 論文・レポートなどのPDF文書を、翻訳→点検（逆翻訳照合）→任意のLLM判定の順に処理する
 小さなアプリケーションです。実体は `~/pdf-translate/pipeline.py` で、
@@ -24,9 +24,9 @@
 ## 別のMacへドラッグ導入する（dmg）
 
 `bash build.sh` の後に `bash make_dmg.sh`（要 create-dmg。
-`brew install create-dmg`）で `Uchi訳.dmg` を作れます。
-受け取ったMacでは、背景の案内どおり「Uchi訳」を「Applications」へ
-ドラッグし、Applicationsの「Uchi訳」を開いてください。
+`brew install create-dmg`）で `宅訳.dmg` を作れます。
+受け取ったMacでは、背景の案内どおり「宅訳」を「Applications」へ
+ドラッグし、Applicationsの「宅訳」を開いてください。
 アプリ内には翻訳スクリプト一式とセットアップが同梱されており、
 初回起動時に画面右上の「セットアップを開始」を押すと、次を
 まとめて用意し、最後に小さなPDFで動作確認をします。何度実行しても、
@@ -55,7 +55,7 @@ AirDropやメール添付では検疫属性が付き、「検証できません�
 ```bash
 cd ~/pdf-translate/app
 bash build.sh
-open Uchi訳.app
+open 宅訳.app
 ```
 
 ビルドにはXcodeコマンドラインツール（`swiftc`）が必要です。
@@ -98,7 +98,7 @@ open Uchi訳.app
 - 記録欄の文字はドラッグで選択して Command+C でコピーできます。
   「記録をすべてコピー」ボタン、または「編集」メニューからも
   記録全体をコピーできます。
-- メニューバーの「Uchi訳」→「Uchi訳を終了」、または Command+Q で
+- メニューバーの「宅訳」→「宅訳を終了」、または Command+Q で
   終了できます。
 
 ## ライセンス
