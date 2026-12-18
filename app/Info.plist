@@ -8,6 +8,8 @@
 	<string>Uchi訳</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.uchi-yaku</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>CFBundleShortVersionString</key>
