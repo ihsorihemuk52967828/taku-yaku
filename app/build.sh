@@ -1,6 +1,8 @@
 #!/bin/bash
 # Uchi訳.app をこのフォルダ内に作成します。
-# 実体は ~/pdf-translate/pipeline.py で、アプリは画面だけを持ちます。
+# 翻訳スクリプト一式と初回セットアップ（install.command）を
+# アプリ内に同梱します。別のMacへはドラッグ導入でき、初回起動時に
+# アプリの画面から前提一式（Python環境・LM Studio・モデル）を用意します。
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -17,6 +19,19 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -o "$APP/Contents/MacOS/RonbunHonyaku" main.swift -framework Cocoa
 cp Info.plist "$APP/Contents/Info.plist"
+
+# 初回セットアップ一式を同梱（スクリプト本体は初回起動時に
+# ~/pdf-translate へ配置され、以後はそちらが実体になります）
+mkdir -p "$APP/Contents/Resources/payload"
+for f in ../pipeline.py ../translate_pdf.py ../check_translation.py ../glossary.example.tsv; do
+  if [ ! -f "$f" ]; then
+    echo "同梱物が足りません: $f"
+    exit 1
+  fi
+  cp "$f" "$APP/Contents/Resources/payload/"
+done
+cp install.command "$APP/Contents/Resources/setup.sh"
+chmod +x "$APP/Contents/Resources/setup.sh"
 
 # アイコン（AppIcon.png から iconutil で生成）
 if [ -f AppIcon.png ] && command -v iconutil >/dev/null 2>&1; then

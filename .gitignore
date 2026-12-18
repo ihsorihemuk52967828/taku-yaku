@@ -25,4 +25,5 @@ glossary.tsv
 # ビルド成果物
 app/Uchi訳.app/
 *.zip
+*.dmg
 .DS_Store

@@ -72,6 +72,10 @@ var finishedOK = false
 var autoSwitching = false
 var judgeFailed = false
 var loadingPlamo = false
+var loadCancelled = false
+var setupButton: NSButton!
+var setupNeeded = false
+var settingUp = false
 var pendingPDF: String?
 
 var process: Process?
@@ -113,6 +117,7 @@ settingsItem.submenu = settingsMenu
 judgeMenuItem = NSMenuItem(title: "LLM判定を行う", action: #selector(toggleJudge), keyEquivalent: "")
 judgeMenuItem.state = judgeEnabled ? NSControl.StateValue.on : NSControl.StateValue.off
 settingsMenu.addItem(judgeMenuItem)
+settingsMenu.addItem(NSMenuItem(title: "初回セットアップを再実行", action: #selector(runSetup), keyEquivalent: ""))
 settingsMenu.addItem(NSMenuItem.separator())
 let tmItem = NSMenuItem(title: "翻訳モデル", action: nil, keyEquivalent: "")
 translateModelItem = tmItem
@@ -143,6 +148,7 @@ NSApp.mainMenu = mainMenu
 func applicationDidFinishLaunching(_ notification: Notification) {
 buildMenu()
 buildWindow()
+checkSetup()
 refreshModelStatus()
 if let pending = pendingPDF {
 pendingPDF = nil
@@ -151,7 +157,11 @@ setPDF(pending)
 Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
 self?.refreshModelStatus()
 }
+if setupNeeded {
+appendLog("初回セットアップが必要です。右上の「セットアップを開始」を押してください。翻訳モデル等、合計約6GBをダウンロードします。\n")
+} else {
 appendLog("論文PDFを落とすか①で選び、③「翻訳を開始」を押してください。モデルの読み込みは自動です（②は予備です）。\n")
+}
 appendLog("LLM判定まで行う場合も、モデル切り替えは自動です。ターミナル操作は不要です。\n")
 }
 
@@ -197,8 +207,10 @@ return btn
 }
 
 // 上から下へ、番号の順に進める配置
-guideLabel = label("論文PDFをこの画面へ落としてください。", NSRect(x: 20, y: 716, width: 740, height: 24))
+guideLabel = label("論文PDFをこの画面へ落としてください。", NSRect(x: 20, y: 716, width: 480, height: 24))
 guideLabel.font = NSFont.boldSystemFont(ofSize: 14)
+setupButton = button("セットアップを開始", NSRect(x: 510, y: 712, width: 250, height: 32), #selector(runSetup))
+setupButton.isHidden = true
 
 chooseButton = button("① PDFを選ぶ", NSRect(x: 20, y: 676, width: 150, height: 32), #selector(choosePDF))
 pathField = NSTextField(frame: NSRect(x: 180, y: 680, width: 580, height: 24))
@@ -263,7 +275,7 @@ NSApp.activate(ignoringOtherApps: true)
 
 // 今の状態から、次に押すボタンを1つだけ示す
 func updateGuide() {
-let buttons = [chooseButton, loadButton, runButton, switchButton, continueButton, openButton]
+let buttons = [chooseButton, loadButton, runButton, switchButton, continueButton, openButton, setupButton]
 for b in buttons { b?.keyEquivalent = "" }
 guideLabel.textColor = NSColor.labelColor
 guideLabel.font = NSFont.boldSystemFont(ofSize: 14)
@@ -276,10 +288,13 @@ let sourceName = languages.first(where: { $0.code == sourceLang })?.name ?? sour
 let targetName = languages.first(where: { $0.code == targetLang })?.name ?? targetLang
 languageLabel?.stringValue = "言語: \(sourceName) → \(targetName)（設定メニューで変更）"
 + ((sourceLang == "en" && targetLang == "ja") ? "" : "　訳語集は英→日のときだけ使います")
-runButton.isEnabled = process == nil && loadingPlamo == false && pdfPath.isEmpty == false && sameLanguage == false
-let busy = process != nil || loadingPlamo
-chooseButton.isEnabled = busy == false
-loadButton.isEnabled = busy == false
+runButton.isEnabled = process == nil && loadingPlamo == false && settingUp == false && setupNeeded == false && pdfPath.isEmpty == false && sameLanguage == false
+let busy = process != nil || loadingPlamo || settingUp
+stopButton.isEnabled = busy
+chooseButton.isEnabled = busy == false && setupNeeded == false
+loadButton.isEnabled = busy == false && setupNeeded == false
+setupButton?.isHidden = setupNeeded == false && settingUp == false
+setupButton?.isEnabled = settingUp == false
 glossaryCheck.isEnabled = busy == false && sourceLang == "en" && targetLang == "ja"
 judgeMenuItem?.isEnabled = busy == false
 translateModelItem?.isEnabled = busy == false
@@ -287,8 +302,13 @@ judgeModelItem?.isEnabled = busy == false
 sourceLangItem?.isEnabled = busy == false
 targetLangItem?.isEnabled = busy == false
 stylePopup.isEnabled = busy == false && targetLang == "ja"
-if loadingPlamo {
-guideLabel.stringValue = "翻訳モデル（\(translateModel)）を読み込んでいます。終わると自動で翻訳を始めます。押すボタンはありません。"
+if settingUp {
+guideLabel.stringValue = "セットアップ中です。終わるまでお待ちください。中断する場合は「中断」を押してください。"
+} else if setupNeeded {
+mark(setupButton, "初回セットアップが必要です。右のボタンを押してください。")
+guideLabel.textColor = NSColor.systemOrange
+} else if loadingPlamo {
+guideLabel.stringValue = "翻訳モデル（\(translateModel)）を読み込んでいます。終わると自動で翻訳を始めます。中断する場合は「中断」を押してください。"
 } else if finishedOK && judgeFailed {
 mark(openButton, "翻訳と点検は完了しましたが、判定モデルを読み込めませんでした。次は「④ 出力フォルダを開く」を押してください。")
 guideLabel.textColor = NSColor.systemOrange
@@ -323,15 +343,19 @@ runPipeline()
 return
 }
 loadingPlamo = true
+loadCancelled = false
 updateGuide()
 appendLog("翻訳モデル（\(translateModel)）を読み込んでいます…\n")
-runShell("~/.lmstudio/bin/lms load \(translateModel) --context-length 8192 -y 2>&1 | tail -3") { output in
+runShell("curl -s --max-time 3 http://127.0.0.1:1234/v1/models >/dev/null 2>&1 || { [ -d \"/Applications/LM Studio.app\" ] || ~/.lmstudio/bin/lms daemon up >/dev/null 2>&1; ~/.lmstudio/bin/lms server start --port 1234 >/dev/null 2>&1; }; ~/.lmstudio/bin/lms load \(translateModel) --context-length 8192 -y > /tmp/uchi-load.log 2>&1; grep -a \"Model loaded successfully\\|Error\" /tmp/uchi-load.log | tail -2") { output in
 self.appendLog(output + "\n")
+if output.contains("Model loaded successfully") { self.plamoLoaded = true }
 self.refreshModelStatus()
 var waited = 0
 Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { timer in
 waited += 3
-if self.plamoLoaded {
+if self.loadCancelled {
+timer.invalidate()
+} else if self.plamoLoaded {
 timer.invalidate()
 self.loadingPlamo = false
 self.runPipeline()
@@ -346,8 +370,8 @@ self.guideLabel.stringValue = "翻訳モデルを読み込めませんでした�
 }
 
 func setPDF(_ path: String) {
-guard process == nil, loadingPlamo == false else {
-appendLog("実行中のため、新しいPDFは受け付けませんでした。終わってから落としてください: \(path)\n")
+guard process == nil, loadingPlamo == false, settingUp == false, setupNeeded == false else {
+appendLog("実行中（またはセットアップ未了）のため、新しいPDFは受け付けませんでした。終わってから落としてください: \(path)\n")
 guideLabel.stringValue = "実行中です。終わるまでお待ちください。次のPDFは、終わってから落としてください。"
 return
 }
@@ -372,7 +396,7 @@ setPDF(url.path)
 
 @objc func refreshModelStatus() {
 DispatchQueue.global(qos:.userInitiated).async {
-let output = self.capture("/bin/zsh", ["-lc", "lms ps 2>/dev/null"])
+let output = self.capture("/bin/zsh", ["-lc", "~/.lmstudio/bin/lms ps 2>/dev/null"])
 let loaded = output.split(separator: "\n")
 .filter { $0.contains("IDLE") || $0.contains("PROCESSING")}
 .map { $0.split(separator: " ").first.map(String.init) ?? ""}
@@ -406,10 +430,119 @@ autoStart()
 }
 
 @objc func stopPipeline() {
+if settingUp {
+guard let proc = process else { return }
+appendLog("\nセットアップを中断しています…（済んだ段階は残ります。再実行で続きから進みます）\n")
+let pid = proc.processIdentifier
+runShell("/usr/bin/pkill -TERM -P \(pid); kill -TERM \(pid)") { _ in }
+return
+}
+if loadingPlamo {
+loadCancelled = true
+loadingPlamo = false
+appendLog("\n読み込みを中断しました。\n")
+runShell("/usr/bin/pkill -TERM -f 'lms load'") { _ in self.refreshModelStatus() }
+updateGuide()
+return
+}
 guard let proc = process else { return }
 appendLog("\n中断しています…（完了分はキャッシュに残ります）\n")
 let pid = proc.processIdentifier
 runShell("/usr/bin/pkill -TERM -P \(pid); kill -TERM \(pid)") { _ in }
+}
+
+// 前提一式（スクリプト・Python環境・LM Studio・翻訳モデル）がそろっているか
+func checkSetup() {
+let fm = FileManager.default
+var ok = fm.fileExists(atPath: pipelinePath)
+&& fm.fileExists(atPath: pythonPath)
+&& fm.fileExists(atPath: home + "/.lmstudio/bin/lms")
+if ok {
+ok = fm.fileExists(atPath: home + "/pdf-translate/.setup-done") || modelDownloaded()
+}
+setupNeeded = ok == false
+updateGuide()
+}
+
+func modelDownloaded() -> Bool {
+let root = home + "/.lmstudio/models"
+func search(_ dir: String, _ depth: Int) -> Bool {
+if depth > 4 { return false }
+guard let items = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return false }
+for item in items {
+if item.lowercased().contains("plamo-3-translate") { return true }
+var isDir: ObjCBool = false
+let path = dir + "/" + item
+if FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+if search(path, depth + 1) { return true }
+}
+}
+return false
+}
+return search(root, 0)
+}
+
+// アプリ同梱のセットアップ（setup.sh）を画面内で実行する
+@objc func runSetup() {
+guard settingUp == false, process == nil else { return }
+guard let resource = Bundle.main.resourcePath else { return }
+let script = resource + "/setup.sh"
+guard FileManager.default.fileExists(atPath: script) else {
+appendLog("同梱のセットアップ（setup.sh）が見つかりません。\n")
+return
+}
+settingUp = true
+setupNeeded = true
+finishedOK = false
+appendLog("\n=== 初回セットアップ ===\n")
+appendLog("アプリ、スクリプト、Python環境、LM Studio、翻訳モデル（約5.3GB）を用意します。\n")
+let proc = Process()
+proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+proc.arguments = [script, "--from-app"]
+var env = ProcessInfo.processInfo.environment
+env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
+proc.environment = env
+let outPipe = Pipe()
+proc.standardOutput = outPipe
+proc.standardError = outPipe
+process = proc
+updateGuide()
+outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+let data = handle.availableData
+guard data.isEmpty == false, let text = String(data: data, encoding: String.Encoding.utf8) else { return }
+DispatchQueue.main.async {
+self?.appendLog(text)
+}
+}
+proc.terminationHandler = { [weak self] finished in
+DispatchQueue.main.async {
+outPipe.fileHandleForReading.readabilityHandler = nil
+self?.process = nil
+self?.settingUp = false
+if finished.terminationStatus == 0 {
+self?.appendLog("\n■■■■ セットアップ完了 ■■■■\n")
+self?.appendLog("論文PDFを落として、③「翻訳を開始」を押してください。\n")
+// セットアップが成功した事実を優先する（モデルの保存場所判定で
+// 完了後も「必要です」と出し続けないため）
+self?.setupNeeded = false
+self?.updateGuide()
+self?.refreshModelStatus()
+} else {
+self?.setupNeeded = true
+self?.appendLog("\n■■■■ セットアップが止まりました（コード \(finished.terminationStatus)） ■■■■\n")
+self?.appendLog("記録をご確認のうえ、「セットアップを開始」をもう一度押してください。済んだ段階は飛ばします。\n")
+self?.updateGuide()
+}
+}
+}
+do {
+try proc.run()
+} catch {
+appendLog("セットアップを実行できませんでした: \(error.localizedDescription)\n")
+process = nil
+settingUp = false
+updateGuide()
+}
 }
 
 @objc func runPipeline() {
@@ -563,9 +696,10 @@ autoStart()
 return
 }
 loadingPlamo = true
+loadCancelled = false
 updateGuide()
 appendLog("翻訳モデル（\(translateModel)）を読み込んでいます…\n")
-runShell("~/.lmstudio/bin/lms load \(translateModel) --context-length 8192 -y 2>&1 | tail -3") { output in
+runShell("curl -s --max-time 3 http://127.0.0.1:1234/v1/models >/dev/null 2>&1 || { [ -d \"/Applications/LM Studio.app\" ] || ~/.lmstudio/bin/lms daemon up >/dev/null 2>&1; ~/.lmstudio/bin/lms server start --port 1234 >/dev/null 2>&1; }; ~/.lmstudio/bin/lms load \(translateModel) --context-length 8192 -y > /tmp/uchi-load.log 2>&1; grep -a \"Model loaded successfully\\|Error\" /tmp/uchi-load.log | tail -2") { output in
 self.appendLog(output + "\n")
 self.loadingPlamo = false
 self.refreshModelStatus()
@@ -576,6 +710,7 @@ self.refreshModelStatus()
 appendLog("モデルを取り外しています…\n")
 runShell("~/.lmstudio/bin/lms unload \(translateModel) 2>&1; ~/.lmstudio/bin/lms unload \(judgeModel) 2>&1") { output in
 self.appendLog(output + "\n")
+if output.contains("Model loaded successfully") { self.plamoLoaded = true }
 self.refreshModelStatus()
 }
 }

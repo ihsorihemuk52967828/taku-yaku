@@ -21,6 +21,35 @@
   （既定 `openai/gpt-oss-20b`）も必要です。
 - 画像PDFはTesseractで自動OCRします（原文の言語のデータが必要です）。
 
+## 別のMacへドラッグ導入する（dmg）
+
+`bash build.sh` の後に `bash make_dmg.sh`（要 create-dmg。
+`brew install create-dmg`）で `Uchi訳.dmg` を作れます。
+受け取ったMacでは、背景の案内どおり「Uchi訳」を「Applications」へ
+ドラッグし、Applicationsの「Uchi訳」を開いてください。
+アプリ内には翻訳スクリプト一式とセットアップが同梱されており、
+初回起動時に画面右上の「セットアップを開始」を押すと、次を
+まとめて用意し、最後に小さなPDFで動作確認をします。何度実行しても、
+済んだ段階は飛ばします。
+
+1. 翻訳スクリプト一式を `~/pdf-translate` へ
+   （既存ファイルは `.bak-日時` へ退避）
+2. Python仮想環境 `~/venvs/pdf-translate`（PyMuPDF入り）
+3. LM Studio（画面なし版 llmster。既にあればそれを使う）
+4. 翻訳モデル PLaMo 3 Translate 8B（GGUF Q4_K_M、約5.3GB）
+
+LLM判定モデル（gpt-oss-20b）は入れません。判定は既定でオフです。
+必要なものは、Apple Silicon（M1以降）、macOS 14以降、空き容量
+10GB以上です。メモリ16GB以上を推奨します。
+dmgの受け渡しはUSBメモリや共有フォルダで行ってください。
+AirDropやメール添付では検疫属性が付き、「検証できません」と
+止められることがあります。その場合はシステム設定の
+「プライバシーとセキュリティ」から「このまま開く」を押してください。
+セットアップの再実行は、設定メニューの「初回セットアップを再実行」
+からもできます。状態だけ見る場合は `bash install.command --check` です。
+再起動後も、③「翻訳を開始」を押せばサーバーとモデルの読み込みは
+自動で行います。背景は `make_background.py` で作り直せます。
+
 ## ビルド
 
 ```bash

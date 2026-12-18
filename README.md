@@ -48,6 +48,14 @@ python3 -m venv ~/venvs/pdf-translate
 「Uchi訳.app」は `~/pdf-translate/pipeline.py` と
 `~/venvs/pdf-translate` の仮想環境を参照します。
 
+別のMacへ入れる場合は、`app/` で `bash build.sh` の後に
+`bash make_dmg.sh` を実行し、できた `Uchi訳.dmg` を渡してください。
+受け取ったMacで「Uchi訳」をApplicationsへドラッグして開き、
+初回起動時に画面の「セットアップを開始」を押すと、スクリプト、
+Python環境、LM Studio（画面なし版 llmster）、翻訳モデル（約5.3GB）を
+まとめて用意し、動作確認まで行います。
+詳しくは `app/README.md` をご覧ください。
+
 ## 使い方（アプリ）
 
 ```bash
