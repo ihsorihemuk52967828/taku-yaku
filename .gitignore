@@ -1,0 +1,28 @@
+# 控え・キャッシュ
+*.bak-*
+__pycache__/
+*_cache.jsonl
+.*_cache.jsonl
+
+# 個人データ・試訳サンプル
+samples/
+glossary.tsv
+
+# 出力（訳文・対訳・報告・図表）
+*_source.md
+*_ja.md
+*_zh.md
+*_ko.md
+*_de.md
+*_fr.md
+*_es.md
+*_en.md
+*_bilingual.md
+*_translate_report.md
+*_check_report.md
+*_figures/
+
+# ビルド成果物
+app/Uchi訳.app/
+*.zip
+.DS_Store

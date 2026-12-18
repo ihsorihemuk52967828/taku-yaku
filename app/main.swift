@@ -1,0 +1,685 @@
+// Uchi訳.app
+// 英文論文PDFを、翻訳（PLaMo）→点検（逆翻訳照合）→LLM判定の順に
+// 対話的に処理する小さなアプリケーション。
+// 実体は ~/pdf-translate/pipeline.py で、このアプリは画面と入出力だけを持つ。
+
+import Cocoa
+
+final class DropView: NSView {
+var onDropPDF: ((String) -> Void)?
+
+override init(frame: NSRect) {
+super.init(frame: frame)
+registerForDraggedTypes([.fileURL])
+}
+required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented")}
+
+override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+return.copy
+}
+override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+guard let urls = sender.draggingPasteboard.readObjects(
+forClasses: [NSURL.self],
+options: [.urlReadingFileURLsOnly: true]) as? [URL],
+let pdf = urls.first(where: { $0.pathExtension.lowercased() == "pdf"})
+else { return false}
+onDropPDF?(pdf.path)
+return true
+}
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+var window: NSWindow!
+var pathField: NSTextField!
+var judgeEnabled = UserDefaults.standard.bool(forKey: "judgeEnabled")
+var judgeMenuItem: NSMenuItem!
+var translateModel = UserDefaults.standard.string(forKey: "translateModel") ?? "plamo-3-translate-8b"
+var judgeModel = UserDefaults.standard.string(forKey: "judgeModel") ?? "openai/gpt-oss-20b"
+var translateModelMenu: NSMenu!
+var judgeModelMenu: NSMenu!
+var settingsMenu: NSMenu!
+var translateModelItem: NSMenuItem!
+var judgeModelItem: NSMenuItem!
+var sourceLang = UserDefaults.standard.string(forKey: "sourceLang") ?? "en"
+var targetLang = UserDefaults.standard.string(forKey: "targetLang") ?? "ja"
+var sourceLangMenu: NSMenu!
+var targetLangMenu: NSMenu!
+var sourceLangItem: NSMenuItem!
+var targetLangItem: NSMenuItem!
+let languages: [(code: String, name: String)] = [
+("en", "英語"), ("ja", "日本語"), ("zh", "中国語"), ("ko", "韓国語"),
+("de", "ドイツ語"), ("fr", "フランス語"), ("es", "スペイン語"),
+]
+var glossaryCheck: NSButton!
+var stylePopup: NSPopUpButton!
+var languageLabel: NSTextField!
+var statusLabel: NSTextField!
+var logView: NSTextView!
+var runButton: NSButton!
+var stopButton: NSButton!
+var continueButton: NSButton!
+var openButton: NSButton!
+var stageLabel: NSTextField!
+var progressBar: NSProgressIndicator!
+var switchButton: NSButton!
+var guideLabel: NSTextField!
+var chooseButton: NSButton!
+var loadButton: NSButton!
+var plamoLoaded = false
+var judgeLoaded = false
+var waitingSwitch = false
+var finishedOK = false
+var autoSwitching = false
+var judgeFailed = false
+var loadingPlamo = false
+var pendingPDF: String?
+
+var process: Process?
+var stdinPipe: Pipe?
+var pdfPath: String = ""
+
+let home = FileManager.default.homeDirectoryForCurrentUser.path
+var pythonPath: String { home + "/venvs/pdf-translate/bin/python"}
+var pipelinePath: String { home + "/pdf-translate/pipeline.py"}
+var glossaryPath: String { home + "/pdf-translate/glossary.tsv"}
+
+
+func buildMenu() {
+let mainMenu = NSMenu()
+// アプリメニュー（メニューバーの「Uchi訳」）
+let appItem = NSMenuItem()
+mainMenu.addItem(appItem)
+let appMenu = NSMenu(title: "Uchi訳")
+appItem.submenu = appMenu
+appMenu.addItem(NSMenuItem(title: "Uchi訳について", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
+appMenu.addItem(NSMenuItem.separator())
+appMenu.addItem(NSMenuItem(title: "Uchi訳を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+appMenu.addItem(NSMenuItem.separator())
+appMenu.addItem(NSMenuItem(title: "Uchi訳を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+// 編集メニュー（記録のコピー用）
+let editItem = NSMenuItem()
+mainMenu.addItem(editItem)
+let editMenu = NSMenu(title: "編集")
+editItem.submenu = editMenu
+editMenu.addItem(NSMenuItem(title: "コピー", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+editMenu.addItem(NSMenuItem(title: "すべてを選択", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+editMenu.addItem(NSMenuItem.separator())
+editMenu.addItem(NSMenuItem(title: "記録をすべてコピー", action: #selector(copyLog), keyEquivalent: ""))
+let settingsItem = NSMenuItem()
+mainMenu.addItem(settingsItem)
+settingsMenu = NSMenu(title: "設定")
+settingsMenu.delegate = self
+settingsItem.submenu = settingsMenu
+judgeMenuItem = NSMenuItem(title: "LLM判定を行う", action: #selector(toggleJudge), keyEquivalent: "")
+judgeMenuItem.state = judgeEnabled ? NSControl.StateValue.on : NSControl.StateValue.off
+settingsMenu.addItem(judgeMenuItem)
+settingsMenu.addItem(NSMenuItem.separator())
+let tmItem = NSMenuItem(title: "翻訳モデル", action: nil, keyEquivalent: "")
+translateModelItem = tmItem
+translateModelMenu = NSMenu(title: "翻訳モデル")
+tmItem.submenu = translateModelMenu
+settingsMenu.addItem(tmItem)
+let jmItem = NSMenuItem(title: "判定モデル", action: nil, keyEquivalent: "")
+judgeModelItem = jmItem
+judgeModelMenu = NSMenu(title: "判定モデル")
+jmItem.submenu = judgeModelMenu
+settingsMenu.addItem(jmItem)
+settingsMenu.addItem(NSMenuItem.separator())
+let slItem = NSMenuItem(title: "原文の言語", action: nil, keyEquivalent: "")
+sourceLangItem = slItem
+sourceLangMenu = NSMenu(title: "原文の言語")
+slItem.submenu = sourceLangMenu
+settingsMenu.addItem(slItem)
+let tlItem = NSMenuItem(title: "訳文の言語", action: nil, keyEquivalent: "")
+targetLangItem = tlItem
+targetLangMenu = NSMenu(title: "訳文の言語")
+tlItem.submenu = targetLangMenu
+settingsMenu.addItem(tlItem)
+refreshLanguageMenus()
+refreshModelMenus()
+NSApp.mainMenu = mainMenu
+}
+
+func applicationDidFinishLaunching(_ notification: Notification) {
+buildMenu()
+buildWindow()
+refreshModelStatus()
+if let pending = pendingPDF {
+pendingPDF = nil
+setPDF(pending)
+}
+Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+self?.refreshModelStatus()
+}
+appendLog("論文PDFを落とすか①で選び、③「翻訳を開始」を押してください。モデルの読み込みは自動です（②は予備です）。\n")
+appendLog("LLM判定まで行う場合も、モデル切り替えは自動です。ターミナル操作は不要です。\n")
+}
+
+func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+return true
+}
+
+// FinderでPDFをアプリへ落とした場合
+func application(_ sender: NSApplication, openFile filename: String) -> Bool {
+if pathField == nil {
+pendingPDF = filename
+} else {
+setPDF(filename)
+}
+return true
+}
+
+func buildWindow() {
+let rect = NSRect(x: 0, y: 0, width: 780, height: 760)
+window = NSWindow(contentRect: rect,
+styleMask: [.titled, .closable, .miniaturizable, .resizable],
+backing: .buffered, defer: false)
+window.title = "Uchi訳"
+window.center()
+
+let drop = DropView(frame: rect)
+drop.autoresizingMask = [.width, .height]
+drop.onDropPDF = { [weak self] path in self?.setPDF(path) }
+window.contentView = drop
+
+func label(_ text: String, _ frame: NSRect) -> NSTextField {
+let field = NSTextField(labelWithString: text)
+field.frame = frame
+drop.addSubview(field)
+return field
+}
+func button(_ title: String, _ frame: NSRect, _ action: Selector) -> NSButton {
+let btn = NSButton(title: title, target: self, action: action)
+btn.frame = frame
+btn.bezelStyle = NSButton.BezelStyle.rounded
+drop.addSubview(btn)
+return btn
+}
+
+// 上から下へ、番号の順に進める配置
+guideLabel = label("論文PDFをこの画面へ落としてください。", NSRect(x: 20, y: 716, width: 740, height: 24))
+guideLabel.font = NSFont.boldSystemFont(ofSize: 14)
+
+chooseButton = button("① PDFを選ぶ", NSRect(x: 20, y: 676, width: 150, height: 32), #selector(choosePDF))
+pathField = NSTextField(frame: NSRect(x: 180, y: 680, width: 580, height: 24))
+pathField.placeholderString = "ここへPDFをドラッグ＆ドロップしても指定できます"
+pathField.isEditable = false
+drop.addSubview(pathField)
+
+languageLabel = label("", NSRect(x: 180, y: 652, width: 580, height: 22))
+languageLabel.font = NSFont.boldSystemFont(ofSize: 13)
+glossaryCheck = NSButton(checkboxWithTitle: "訳語集を使う（~/pdf-translate/glossary.tsv）", target: nil, action: nil)
+glossaryCheck.frame = NSRect(x: 180, y: 624, width: 520, height: 22)
+glossaryCheck.state = FileManager.default.fileExists(atPath: glossaryPath) ? NSControl.StateValue.on : NSControl.StateValue.off
+drop.addSubview(glossaryCheck)
+_ = label("文体:", NSRect(x: 180, y: 596, width: 50, height: 22))
+stylePopup = NSPopUpButton(frame: NSRect(x: 230, y: 594, width: 180, height: 26))
+stylePopup.addItems(withTitles: ["である調", "です・ます調"])
+drop.addSubview(stylePopup)
+
+loadButton = button("② 翻訳モデルを読み込む", NSRect(x: 20, y: 548, width: 190, height: 32), #selector(loadPlamo))
+statusLabel = label("モデル: 確認中…", NSRect(x: 220, y: 554, width: 420, height: 22))
+statusLabel.lineBreakMode = NSLineBreakMode.byTruncatingTail
+_ = button("状態を更新", NSRect(x: 645, y: 550, width: 115, height: 28), #selector(refreshModelStatus))
+
+runButton = button("③ 翻訳を開始", NSRect(x: 20, y: 500, width: 190, height: 32), #selector(startPressed))
+stopButton = button("中断", NSRect(x: 220, y: 500, width: 90, height: 32), #selector(stopPipeline))
+stopButton.isEnabled = false
+runButton.isEnabled = false
+stageLabel = label("段階: 待機中", NSRect(x: 320, y: 506, width: 540, height: 24))
+stageLabel.font = NSFont.boldSystemFont(ofSize: 15)
+progressBar = NSProgressIndicator(frame: NSRect(x: 320, y: 486, width: 440, height: 14))
+progressBar.isIndeterminate = false
+progressBar.minValue = 0
+progressBar.maxValue = 100
+progressBar.doubleValue = 0
+drop.addSubview(progressBar)
+
+openButton = button("④ 出力フォルダを開く", NSRect(x: 20, y: 438, width: 230, height: 32), #selector(openOutputFolder))
+openButton.isEnabled = false
+_ = button("モデルを取り外す", NSRect(x: 260, y: 438, width: 170, height: 32), #selector(unloadModels))
+_ = label("判定・言語（設定メニュー）・訳語集・文体は、③「翻訳を開始」を押す前に選んでください。", NSRect(x: 20, y: 402, width: 740, height: 22))
+
+_ = button("記録をすべてコピー", NSRect(x: 590, y: 336, width: 170, height: 28), #selector(copyLog))
+let scroll = NSScrollView(frame: NSRect(x: 20, y: 20, width: 740, height: 312))
+scroll.hasVerticalScroller = true
+scroll.autoresizingMask = [.width, .height]
+logView = NSTextView(frame: scroll.bounds)
+logView.isEditable = false
+logView.isSelectable = true
+logView.font = NSFont.systemFont(ofSize: 13)
+logView.textColor = NSColor.labelColor
+logView.backgroundColor = NSColor.textBackgroundColor
+logView.autoresizingMask = [.width, .height]
+scroll.documentView = logView
+drop.addSubview(scroll)
+
+updateGuide()
+window.makeKeyAndOrderFront(nil)
+NSApp.activate(ignoringOtherApps: true)
+}
+
+
+
+// 今の状態から、次に押すボタンを1つだけ示す
+func updateGuide() {
+let buttons = [chooseButton, loadButton, runButton, switchButton, continueButton, openButton]
+for b in buttons { b?.keyEquivalent = "" }
+guideLabel.textColor = NSColor.labelColor
+guideLabel.font = NSFont.boldSystemFont(ofSize: 14)
+func mark(_ b: NSButton?, _ text: String) {
+guideLabel.stringValue = text
+b?.keyEquivalent = "\r"
+}
+let sameLanguage = sourceLang == targetLang
+let sourceName = languages.first(where: { $0.code == sourceLang })?.name ?? sourceLang
+let targetName = languages.first(where: { $0.code == targetLang })?.name ?? targetLang
+languageLabel?.stringValue = "言語: \(sourceName) → \(targetName)（設定メニューで変更）"
++ ((sourceLang == "en" && targetLang == "ja") ? "" : "　訳語集は英→日のときだけ使います")
+runButton.isEnabled = process == nil && loadingPlamo == false && pdfPath.isEmpty == false && sameLanguage == false
+let busy = process != nil || loadingPlamo
+chooseButton.isEnabled = busy == false
+loadButton.isEnabled = busy == false
+glossaryCheck.isEnabled = busy == false && sourceLang == "en" && targetLang == "ja"
+judgeMenuItem?.isEnabled = busy == false
+translateModelItem?.isEnabled = busy == false
+judgeModelItem?.isEnabled = busy == false
+sourceLangItem?.isEnabled = busy == false
+targetLangItem?.isEnabled = busy == false
+stylePopup.isEnabled = busy == false && targetLang == "ja"
+if loadingPlamo {
+guideLabel.stringValue = "翻訳モデル（\(translateModel)）を読み込んでいます。終わると自動で翻訳を始めます。押すボタンはありません。"
+} else if finishedOK && judgeFailed {
+mark(openButton, "翻訳と点検は完了しましたが、判定モデルを読み込めませんでした。次は「④ 出力フォルダを開く」を押してください。")
+guideLabel.textColor = NSColor.systemOrange
+guideLabel.font = NSFont.boldSystemFont(ofSize: 16)
+} else if finishedOK {
+mark(openButton, "完了しました。次は「④ 出力フォルダを開く」を押してください。")
+guideLabel.textColor = NSColor.systemGreen
+guideLabel.font = NSFont.boldSystemFont(ofSize: 16)
+} else if waitingSwitch && judgeLoaded {
+guideLabel.stringValue = "判定モデルへ切り替えました。自動で続行します。"
+} else if waitingSwitch {
+guideLabel.stringValue = "判定モデルへ自動で切り替えています。お待ちください。"
+} else if process != nil {
+guideLabel.stringValue = "実行中です。中断する場合は「中断」を押してください。"
+} else if sameLanguage {
+guideLabel.stringValue = "原文と訳文が同じ言語（\(sourceName)）です。設定メニューでどちらかを変更してください。"
+guideLabel.textColor = NSColor.systemOrange
+} else if pdfPath.isEmpty {
+mark(chooseButton, "論文PDFをこの画面へ落としてください（①で選んでも同じです）。")
+} else {
+mark(runButton, "次は「③ 翻訳を開始」を押してください。モデルの読み込みも自動で行います。")
+}
+}
+
+
+// PDF指定で自動開始: PLaMoがなければ読み込んでから翻訳を始める
+func autoStart() {
+guard process == nil, loadingPlamo == false else { return }
+guard sourceLang != targetLang else { updateGuide(); return }
+if plamoLoaded {
+runPipeline()
+return
+}
+loadingPlamo = true
+updateGuide()
+appendLog("翻訳モデル（\(translateModel)）を読み込んでいます…\n")
+runShell("~/.lmstudio/bin/lms load \(translateModel) --context-length 8192 -y 2>&1 | tail -3") { output in
+self.appendLog(output + "\n")
+self.refreshModelStatus()
+var waited = 0
+Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { timer in
+waited += 3
+if self.plamoLoaded {
+timer.invalidate()
+self.loadingPlamo = false
+self.runPipeline()
+} else if waited >= 120 {
+timer.invalidate()
+self.loadingPlamo = false
+self.updateGuide()
+self.guideLabel.stringValue = "翻訳モデルを読み込めませんでした。LM Studioの状態をご確認のうえ、②を押してください。"
+}
+}
+}
+}
+
+func setPDF(_ path: String) {
+guard process == nil, loadingPlamo == false else {
+appendLog("実行中のため、新しいPDFは受け付けませんでした。終わってから落としてください: \(path)\n")
+guideLabel.stringValue = "実行中です。終わるまでお待ちください。次のPDFは、終わってから落としてください。"
+return
+}
+finishedOK = false
+judgeFailed = false
+pdfPath = path
+pathField.stringValue = path
+openButton.isEnabled = true
+appendLog("対象: \(path)\n")
+updateGuide()
+}
+
+@objc func choosePDF() {
+let panel = NSOpenPanel()
+panel.allowedContentTypes = [.pdf]
+panel.allowsMultipleSelection = false
+panel.canChooseDirectories = false
+if panel.runModal() == NSApplication.ModalResponse.OK, let url = panel.url {
+setPDF(url.path)
+}
+}
+
+@objc func refreshModelStatus() {
+DispatchQueue.global(qos:.userInitiated).async {
+let output = self.capture("/bin/zsh", ["-lc", "lms ps 2>/dev/null"])
+let loaded = output.split(separator: "\n")
+.filter { $0.contains("IDLE") || $0.contains("PROCESSING")}
+.map { $0.split(separator: " ").first.map(String.init) ?? ""}
+.filter {!$0.isEmpty}
+DispatchQueue.main.async {
+self.plamoLoaded = loaded.contains { $0.contains(self.translateModel) || self.translateModel.contains($0) }
+self.judgeLoaded = loaded.contains { $0.contains(self.judgeModel) || self.judgeModel.contains($0) }
+self.statusLabel.stringValue = loaded.isEmpty
+? "読み込みなし"
+: loaded.joined(separator: ", ")
+self.updateGuide()
+}
+}
+}
+
+func capture(_ launchPath: String, _ arguments: [String]) -> String {
+let proc = Process()
+proc.executableURL = URL(fileURLWithPath: launchPath)
+proc.arguments = arguments
+let pipe = Pipe()
+proc.standardOutput = pipe
+proc.standardError = pipe
+do { try proc.run()} catch { return ""}
+let data = pipe.fileHandleForReading.readDataToEndOfFile()
+proc.waitUntilExit()
+return String(data: data, encoding: String.Encoding.utf8) ?? ""
+}
+
+@objc func startPressed() {
+autoStart()
+}
+
+@objc func stopPipeline() {
+guard let proc = process else { return }
+appendLog("\n中断しています…（完了分はキャッシュに残ります）\n")
+let pid = proc.processIdentifier
+runShell("/usr/bin/pkill -TERM -P \(pid); kill -TERM \(pid)") { _ in }
+}
+
+@objc func runPipeline() {
+guard process == nil else { return}
+guard pdfPath.isEmpty == false else {
+appendLog("先に論文PDFを指定してください。\n")
+return
+}
+var args = [pipelinePath, pdfPath]
+args += ["--model", translateModel, "--judge-model", judgeModel]
+args += ["--source-lang", sourceLang, "--target-lang", targetLang]
+if judgeEnabled == false { args.append("--no-judge")}
+if glossaryCheck.state == NSControl.StateValue.on && sourceLang == "en" && targetLang == "ja" {
+if FileManager.default.fileExists(atPath: glossaryPath) {
+args += ["--glossary", glossaryPath]
+} else {
+appendLog("訳語集 \(glossaryPath) がないため、訳語集なしで実行します。\n")
+}
+}
+if stylePopup.indexOfSelectedItem == 1 { args += ["--style", "desumasu"]}
+
+finishedOK = false
+judgeFailed = false
+appendLog("\n=== 実行: pipeline.py ===\n")
+let proc = Process()
+proc.executableURL = URL(fileURLWithPath: pythonPath)
+proc.arguments = args
+proc.currentDirectoryURL = URL(fileURLWithPath: home + "/pdf-translate")
+var env = ProcessInfo.processInfo.environment
+env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "")
+env["PYTHONUNBUFFERED"] = "1"
+proc.environment = env
+
+let outPipe = Pipe()
+let inPipe = Pipe()
+proc.standardOutput = outPipe
+proc.standardError = outPipe
+proc.standardInput = inPipe
+stdinPipe = inPipe
+process = proc
+runButton.isEnabled = false
+stopButton.isEnabled = true
+updateGuide()
+
+outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+let data = handle.availableData
+guard data.isEmpty == false, let text = String(data: data, encoding: String.Encoding.utf8) else { return}
+DispatchQueue.main.async {
+self?.handleOutput(text)
+}
+}
+proc.terminationHandler = { [weak self] finished in
+DispatchQueue.main.async {
+outPipe.fileHandleForReading.readabilityHandler = nil
+if finished.terminationStatus == 0 {
+self?.appendLog("\n■■■■ 終了しました ■■■■\n")
+} else {
+self?.appendLog("\n■■■■ 失敗して終了しました（コード \(finished.terminationStatus)） ■■■■\n")
+}
+if finished.terminationStatus == 0 {
+self?.stageLabel.stringValue = "段階: 完了"
+self?.finishedOK = true
+self?.progressBar.doubleValue = 100
+} else {
+self?.stageLabel.stringValue = "段階: 失敗（記録をご確認ください）"
+}
+if finished.terminationStatus == 0 {
+self?.appendLog("訳文・対訳・点検報告は、PDFと同じフォルダに出力されています。\n")
+}
+self?.process = nil
+self?.stdinPipe = nil
+self?.continueButton?.isEnabled = false
+self?.waitingSwitch = false
+self?.stopButton.isEnabled = false
+self?.updateGuide()
+self?.refreshModelStatus()
+if finished.terminationStatus == 0 { self?.openOutputFolder() }
+}
+}
+do {
+try proc.run()
+} catch {
+appendLog("実行できませんでした: \(error.localizedDescription)\n")
+process = nil
+runButton.isEnabled = true
+}
+}
+
+@objc func sendContinue() {
+guard let pipe = stdinPipe else { return}
+pipe.fileHandleForWriting.write(Data("\n".utf8))
+continueButton.isEnabled = false
+waitingSwitch = false
+updateGuide()
+appendLog("（続行を送りました）\n")
+}
+
+@objc func openOutputFolder() {
+guard pdfPath.isEmpty == false else { return}
+let folder = (pdfPath as NSString).deletingLastPathComponent
+NSWorkspace.shared.open(URL(fileURLWithPath: folder))
+}
+
+
+func handleOutput(_ text: String) {
+for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+let line = String(rawLine)
+if line.hasPrefix("+ /") { continue }
+if line.contains("段階1/3") {
+stageLabel.stringValue = "段階1/3: 翻訳（\(translateModel)）"
+progressBar.doubleValue = 0
+} else if line.contains("段階2/3") {
+stageLabel.stringValue = "段階2/3: 点検（機械的検査と逆翻訳照合）"
+progressBar.doubleValue = 0
+} else if line.contains("段階3/3") {
+stageLabel.stringValue = "段階3/3: LLM判定（\(judgeModel)）"
+progressBar.doubleValue = 0
+}
+if let open = line.firstIndex(of: "["),
+let close = line.firstIndex(of: "]"), open < close {
+let inside = line[line.index(after: open)..<close]
+let parts = inside.split(separator: "/")
+if parts.count == 2, let done = Double(parts[0]),
+let total = Double(parts[1]), total > 0 {
+progressBar.doubleValue = done / total * 100
+let head = stageLabel.stringValue.components(separatedBy: " ― ").first ?? stageLabel.stringValue
+stageLabel.stringValue = head + " ― " + String(parts[0]) + "/" + String(parts[1]) + " チャンク"
+}
+}
+if line.contains("判定モデルを読み込めませんでした") { judgeFailed = true }
+if line.contains("判定モデルへ自動で切り替えています") {
+waitingSwitch = true
+guideLabel.stringValue = "判定モデルへ自動で切り替えています。お待ちください。押すボタンはありません。"
+}
+if line.contains("段階3/3") { waitingSwitch = false }
+if line.contains("キャッシュ使用") { continue }
+appendLog(line + "\n")
+}
+}
+
+func runShell(_ command: String, done: @escaping (String) -> Void) {
+DispatchQueue.global(qos: .userInitiated).async {
+let output = self.capture("/bin/zsh", ["-lc", command])
+DispatchQueue.main.async { done(output) }
+}
+}
+
+@objc func loadPlamo() {
+if pdfPath.isEmpty == false {
+autoStart()
+return
+}
+loadingPlamo = true
+updateGuide()
+appendLog("翻訳モデル（\(translateModel)）を読み込んでいます…\n")
+runShell("~/.lmstudio/bin/lms load \(translateModel) --context-length 8192 -y 2>&1 | tail -3") { output in
+self.appendLog(output + "\n")
+self.loadingPlamo = false
+self.refreshModelStatus()
+}
+}
+
+@objc func unloadModels() {
+appendLog("モデルを取り外しています…\n")
+runShell("~/.lmstudio/bin/lms unload \(translateModel) 2>&1; ~/.lmstudio/bin/lms unload \(judgeModel) 2>&1") { output in
+self.appendLog(output + "\n")
+self.refreshModelStatus()
+}
+}
+
+func refreshModelMenus() {
+runShell("curl -s http://127.0.0.1:1234/v1/models") { output in
+var ids: [String] = []
+if let data = output.data(using: .utf8),
+let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+let arr = obj["data"] as? [[String: Any]] {
+ids = arr.compactMap { $0["id"] as? String }.sorted()
+}
+ids = ids.filter { $0.lowercased().contains("embed") == false }
+for current in [self.translateModel, self.judgeModel] where ids.contains(current) == false { ids.append(current) }
+ids.sort()
+for menu in [self.translateModelMenu, self.judgeModelMenu] {
+menu?.removeAllItems()
+}
+for id in ids {
+let a = NSMenuItem(title: id, action: #selector(self.selectTranslateModel(_:)), keyEquivalent: "")
+a.state = id == self.translateModel ? NSControl.StateValue.on : NSControl.StateValue.off
+self.translateModelMenu.addItem(a)
+let b = NSMenuItem(title: id, action: #selector(self.selectJudgeModel(_:)), keyEquivalent: "")
+b.state = id == self.judgeModel ? NSControl.StateValue.on : NSControl.StateValue.off
+self.judgeModelMenu.addItem(b)
+}
+}
+}
+
+func menuWillOpen(_ menu: NSMenu) {
+if menu === settingsMenu { refreshModelMenus() }
+}
+
+@objc func selectTranslateModel(_ sender: NSMenuItem) {
+translateModel = sender.title
+UserDefaults.standard.set(translateModel, forKey: "translateModel")
+appendLog("設定: 翻訳モデル = \(translateModel)\n")
+refreshModelMenus()
+refreshModelStatus()
+}
+
+@objc func selectJudgeModel(_ sender: NSMenuItem) {
+judgeModel = sender.title
+UserDefaults.standard.set(judgeModel, forKey: "judgeModel")
+appendLog("設定: 判定モデル = \(judgeModel)\n")
+refreshModelMenus()
+}
+
+func refreshLanguageMenus() {
+for menu in [sourceLangMenu, targetLangMenu] { menu?.removeAllItems() }
+for lang in languages {
+let a = NSMenuItem(title: "\(lang.name)（\(lang.code)）", action: #selector(selectSourceLang(_:)), keyEquivalent: "")
+a.representedObject = lang.code
+a.state = lang.code == sourceLang ? NSControl.StateValue.on : NSControl.StateValue.off
+sourceLangMenu.addItem(a)
+let b = NSMenuItem(title: "\(lang.name)（\(lang.code)）", action: #selector(selectTargetLang(_:)), keyEquivalent: "")
+b.representedObject = lang.code
+b.state = lang.code == targetLang ? NSControl.StateValue.on : NSControl.StateValue.off
+targetLangMenu.addItem(b)
+}
+}
+
+@objc func selectSourceLang(_ sender: NSMenuItem) {
+guard let code = sender.representedObject as? String else { return }
+sourceLang = code
+UserDefaults.standard.set(sourceLang, forKey: "sourceLang")
+appendLog("設定: 原文の言語 = \(sourceLang)\n")
+refreshLanguageMenus()
+updateGuide()
+}
+
+@objc func selectTargetLang(_ sender: NSMenuItem) {
+guard let code = sender.representedObject as? String else { return }
+targetLang = code
+UserDefaults.standard.set(targetLang, forKey: "targetLang")
+appendLog("設定: 訳文の言語 = \(targetLang)\n")
+refreshLanguageMenus()
+updateGuide()
+}
+
+@objc func toggleJudge() {
+judgeEnabled.toggle()
+UserDefaults.standard.set(judgeEnabled, forKey: "judgeEnabled")
+judgeMenuItem.state = judgeEnabled ? NSControl.StateValue.on : NSControl.StateValue.off
+appendLog(judgeEnabled ? "設定: LLM判定を行う（オン）\n" : "設定: LLM判定を行わない（オフ）\n")
+}
+
+@objc func copyLog() {
+let pb = NSPasteboard.general
+pb.clearContents()
+pb.setString(logView.string, forType: .string)
+appendLog("（記録をコピーしました）\n")
+}
+
+func appendLog(_ text: String) {
+logView.textStorage?.append(NSAttributedString(
+string: text,
+attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]))
+logView.scrollToEndOfDocument(nil)
+}
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
