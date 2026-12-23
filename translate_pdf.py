@@ -141,7 +141,7 @@ def ocr_pages(pdf: Path, page_numbers: list[int],
     tess_lang = LANGUAGES[source_lang][2]
     try:
         listed = subprocess.run(
-            [tesseract, "--list-langs"], capture_output=True, text=True,
+            [tesseract, "--list-langs"], capture_output=True, text=True, encoding="utf-8", errors="replace",
         ).stdout.split()
     except OSError:
         listed = []
@@ -167,7 +167,7 @@ def ocr_pages(pdf: Path, page_numbers: list[int],
                 result = subprocess.run(
                     [tesseract, str(image), "stdout", "-l", tess_lang,
                      "--psm", "1"],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
                 )
                 if result.returncode == 0:
                     pages[page_no - 1] = result.stdout
@@ -204,7 +204,7 @@ def extract_pages(pdf: Path) -> list[str]:
             [pdftotext, "-enc", "UTF-8", str(pdf), "-"],
             check=True,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
         )
         pages = result.stdout.split("\f")
         if pages and not pages[-1].strip():
@@ -968,6 +968,11 @@ def load_cache(path: Path) -> dict[str, dict]:
 # ---------------------------------------------------------------------- main
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(
         description="論文PDFをローカルLLMで翻訳する（既定: 英語→日本語）"
     )

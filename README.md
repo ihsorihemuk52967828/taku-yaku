@@ -1,9 +1,17 @@
 # 宅訳（ローカルLLM）
 
-論文・レポートなどのPDF文書を、自分のMac上のローカルLLMで翻訳する道具です。学術的な文書に合わせて調整してあります。
+論文・レポートなどのPDF文書を、自分のパソコン（Mac／Windows／Linux）上のローカルLLMで翻訳する道具です。学術的な文書に合わせて調整してあります。
 本文を外部サービスへ送りません。
 
-使うだけの場合は、[Releases](https://github.com/ihsorihemuk52967828/taku-yaku/releases)から `宅訳.dmg` をダウンロードし、「宅訳」をApplicationsへドラッグして開いてください。初回だけ「セットアップを開始」を押すと、前提一式（約6GB）を自動で用意します。ダウンロードした場合は、初回に「検証できません」と出ることがあります。システム設定の「プライバシーとセキュリティ」から「このまま開く」を押してください。
+使うだけの場合は、[Releases](https://github.com/ihsorihemuk52967828/taku-yaku/releases)から、お使いのOSに合う配布物をダウンロードしてください。
+
+- **macOS**：`宅訳.dmg` を開き、「宅訳」をApplicationsへドラッグして開いてください。ダウンロードした場合は、初回に「検証できません」と出ることがあります。システム設定の「プライバシーとセキュリティ」から「このまま開く」を押してください。
+- **Windows**：`TakuYaku-0.3.0-windows-x64.zip`（ARM64版は `...-windows-arm64.zip`）を展開し、`TakuYaku` フォルダの中の `TakuYaku.exe` を実行してください。ブラウザで画面が開きます。終了する場合は、コンソールのウインドウを閉じてください。署名をしていないため、初回にSmartScreenの警告が出ることがあります。「詳細情報」を押してから「実行」を押してください。
+- **Linux**：`TakuYaku-0.3.0-linux-x64.tar.gz`（ARM64版は `...-linux-arm64.tar.gz`）を展開し、`TakuYaku` フォルダの中の `TakuYaku` を実行してください。ブラウザで画面が開きます。終了する場合は、コンソールのウインドウを閉じるか、Ctrl+Cを押してください。
+
+どのOSでも、初回だけ画面の「セットアップを開始」を押すと、前提一式（約6GB）を自動で用意し、小さなPDFで動作確認まで行います。ターミナル操作は不要です。
+
+Windows／Linux版はv0.3.0で追加した試行版です。画面と翻訳の流れは確認しておりますが、翻訳モデル（約5.3GB）の速度は、x64の実機（できればGPU搭載、メモリ16GB以上）での確認がまだ済んでおりません。CPUだけで動かす場合は、1本の論文に長い時間がかかる可能性があります。
 
 - 対応言語は英語（en）、日本語（ja）、中国語（zh）、韓国語（ko）、
   ドイツ語（de）、フランス語（fr）、スペイン語（es）の7言語。
@@ -17,12 +25,13 @@
   あります。
 - 途中で止めても、キャッシュから続きを再開できます。
 
-画面から操作する「宅訳.app」（`app/`）と、コマンドラインの
-両方があります。実体は同じ `pipeline.py` です。
+画面から操作する形（macOSは「宅訳.app」、Windows／Linuxは
+ローカルWeb画面の `launcher.py` を単体実行ファイルにしたもの）と、
+コマンドラインの両方があります。実体は同じ `pipeline.py` です。
 
 ## 前提
 
-- macOS（アプリを使う場合。コマンドラインはPython 3が動く環境）
+- macOS／Windows／Linux（画面を使う場合。コマンドラインはPython 3が動く環境）
 - [LM Studio](https://lmstudio.ai/)（ローカルサーバーを有効化。
   既定の接続先は `http://127.0.0.1:1234/v1`）
 - 翻訳モデル。動作確認は PLaMo 3 Translate 8B（Preferred Networks）です。
@@ -50,6 +59,11 @@ python3 -m venv ~/venvs/pdf-translate
 「宅訳.app」は `~/pdf-translate/pipeline.py` と
 `~/venvs/pdf-translate` の仮想環境を参照します。
 
+Windows／Linux版を自分で作る場合は、Python仮想環境で
+`pip install -r requirements.txt pyinstaller` の後に
+`python -m PyInstaller TakuYaku.spec --noconfirm` を実行してください。
+`dist/TakuYaku/` に単体実行ファイル一式ができます。
+
 別のMacへ入れる場合は、`app/` で `bash build.sh` の後に
 `bash make_dmg.sh` を実行し、できた `宅訳.dmg` を渡してください。
 受け取ったMacで「宅訳」をApplicationsへドラッグして開き、
@@ -58,7 +72,21 @@ Python環境、LM Studio（画面なし版 llmster）、翻訳モデル（約5.3
 まとめて用意し、動作確認まで行います。
 詳しくは `app/README.md` をご覧ください。
 
-## 使い方（アプリ）
+## 使い方（Windows／Linux版の画面）
+
+`TakuYaku.exe`（Windows）または `TakuYaku`（Linux）を実行すると、
+ブラウザで画面が開きます。画面上部の案内が次に押すボタンを1つだけ示します。
+初回は「セットアップを開始」、次にPDFを落として「③ 翻訳を開始」を押す形です。
+モデルの読み込みと切り替えは自動です。言語、文体、訳語集、LLM判定の有無、
+モデル名は画面上で選べます。実行中は「中断」を押せ、完了分はキャッシュから
+再開できます。記録欄は選択・コピーでき、「記録をすべてコピー」もあります。
+
+出力先はPDFと同じフォルダではなく、作業フォルダ
+（Windowsは `%LOCALAPPDATA%\TakuYaku`、Linuxは `~/.local/share/TakuYaku`）
+の下の `output/<PDF名>/` です。完了画面の「④ 出力フォルダを開く」で開けます。
+訳語集は作業フォルダの `glossary.tsv` を使います（初回セットアップで見本を置きます）。
+
+## 使い方（macOSアプリ）
 
 ```bash
 cd ~/pdf-translate/app
@@ -80,7 +108,7 @@ PDFを画面へ落として「③ 翻訳を開始」を押す形です。画面�
 点検の結果を残してその旨を表示して終わります。
 手動で入れ替えたい場合は `--manual-judge` を付けます。
 LM Studioでリモートデバイスを使っている場合は、優先デバイスを
-自分のMac（Local）側にしておいてください。
+自分のパソコン（Local）側にしておいてください。
 
 ```bash
 cd ~/pdf-translate
@@ -112,7 +140,7 @@ cd ~/pdf-translate
 ~/venvs/pdf-translate/bin/python check_translation.py paper_bilingual.md
 ```
 
-## 出力（PDFと同じフォルダ、または `--out-dir`）
+## 出力（コマンドラインではPDFと同じフォルダ、または `--out-dir`。Windows／Linux版の画面では作業フォルダの下の `output/<PDF名>/`）
 
 - `<名前>_source.md` … 抽出原文（チャンク番号とページ付き）
 - `<名前>_<訳文言語>.md` … 訳文（既定は `<名前>_ja.md`）

@@ -17,11 +17,46 @@
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+
+def find_lms() -> str:
+    """LM Studioの lms コマンドの場所をOSごとに解決する。"""
+    for name in ("lms", "lms.exe"):
+        found = shutil.which(name)
+        if found:
+            return found
+    home = Path.home()
+    candidates = [
+        home / ".lmstudio" / "bin" / "lms",
+        home / ".lmstudio" / "bin" / "lms.exe",
+    ]
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "LM Studio" / "lms.exe")
+        candidates.append(Path(local_app_data) / "Programs" / "LM Studio" / "lms.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return "lms.exe" if sys.platform.startswith("win") else "lms"
+
+
+def script_cmd(script_name: str) -> list[str]:
+    """子スクリプトの起動コマンド。単体実行ファイル（PyInstaller）では
+    自分自身の隠しモードで同じスクリプトを実行する。"""
+    if getattr(sys, "frozen", False):
+        mode = {
+            "translate_pdf.py": "--run-translate",
+            "check_translation.py": "--run-check",
+        }[script_name]
+        return [sys.executable, mode]
+    return [sys.executable, str(HERE / script_name)]
 
 
 def run(cmd: list[str], label: str) -> None:
@@ -37,6 +72,11 @@ def run(cmd: list[str], label: str) -> None:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(
         description="論文PDFの翻訳から点検までを一括実行する（既定: 英語→日本語）"
     )
@@ -80,10 +120,9 @@ def main() -> int:
     out_dir = args.out_dir or args.pdf.parent
     stem = args.pdf.stem
     bilingual = out_dir / f"{stem}_bilingual.md"
-    python = sys.executable
 
     translate_cmd = [
-        python, str(HERE / "translate_pdf.py"), str(args.pdf),
+        *script_cmd("translate_pdf.py"), str(args.pdf),
         "--model", args.model, "--base-url", args.base_url,
         "--out-dir", str(out_dir), "--style", args.style,
         "--chunk-chars", str(args.chunk_chars),
@@ -107,7 +146,7 @@ def main() -> int:
     run(translate_cmd, "段階1/3 翻訳")
 
     check_cmd = [
-        python, str(HERE / "check_translation.py"), str(bilingual),
+        *script_cmd("check_translation.py"), str(bilingual),
         "--model", args.model, "--base-url", args.base_url,
         "--source-lang", args.source_lang,
         "--target-lang", args.target_lang,
@@ -125,14 +164,14 @@ def main() -> int:
 
     if not args.yes and not args.manual_judge:
         # 判定モデルへの入れ替えを自動で行う
-        import shutil
-        lms = shutil.which("lms") or str(Path.home() / ".lmstudio/bin/lms")
+        lms = find_lms()
         print("\n判定モデルへ自動で切り替えています。お待ちください。", flush=True)
         subprocess.run([lms, "unload", args.model],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         loaded = subprocess.run(
             [lms, "load", args.judge_model, "--context-length", "8192", "-y"],
-            capture_output=True, text=True)
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace")
         if loaded.returncode != 0:
             print("判定モデルを読み込めませんでした（メモリ不足の可能性があります）。")
             print("翻訳と逆翻訳照合の結果は出力済みです。判定だけ後で実行できます。")

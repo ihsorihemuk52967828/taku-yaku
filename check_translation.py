@@ -276,6 +276,11 @@ def infer_target_lang(bilingual: Path) -> str | None:
 # ---------------------------------------------------------------------- main
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(
         description="対訳Markdownの訳文を点検し、疑わしい順に報告する"
     )

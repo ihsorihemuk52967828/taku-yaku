@@ -23,11 +23,10 @@ glossary.tsv
 *_figures/
 
 # ビルド成果物
-app/宅訳.app/
+app/*.app/
+build/
+dist/
 *.zip
+*.tar.gz
 *.dmg
 .DS_Store
-
-app/Uchi訳.app/
-
-app/Uchi訳.app/

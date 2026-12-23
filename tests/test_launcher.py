@@ -1,0 +1,69 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import launcher  # noqa: E402
+import pipeline  # noqa: E402
+
+
+class LauncherTest(unittest.TestCase):
+    def test_version(self):
+        self.assertEqual(launcher.VERSION, "0.3.0")
+
+    def test_data_dir_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"TAKU_YAKU_HOME": tmp}):
+                self.assertEqual(launcher.data_dir(), Path(tmp))
+
+    def test_settings_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            job.save_settings({"source_lang": "de", "judge": True})
+            again = launcher.Job(Path(tmp))
+            self.assertEqual(again.settings["source_lang"], "de")
+            self.assertTrue(again.settings["judge"])
+            self.assertEqual(again.settings["target_lang"], "ja")
+
+    def test_start_without_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            ok, error = job.start_translation()
+            self.assertFalse(ok)
+            self.assertIn("PDF", error)
+
+    def test_start_same_language(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf = root / "paper.pdf"
+            pdf.write_bytes(b"%PDF-1.4 test")
+            job = launcher.Job(root)
+            job.pdf_path = pdf
+            job.output_dir = root / "output" / "paper"
+            job.save_settings({"source_lang": "ja", "target_lang": "ja"})
+            ok, error = job.start_translation()
+            self.assertFalse(ok)
+            self.assertIn("同じ", error)
+
+    def test_html_has_next_actions(self):
+        for text in ("セットアップを開始", "③ 翻訳を開始", "中断",
+                     "④ 出力フォルダを開く", "記録をすべてコピー"):
+            self.assertIn(text, launcher.HTML)
+
+
+class PipelinePlatformTest(unittest.TestCase):
+    def test_script_cmd_not_frozen(self):
+        cmd = pipeline.script_cmd("translate_pdf.py")
+        self.assertEqual(cmd[0], sys.executable)
+        self.assertTrue(cmd[1].endswith("translate_pdf.py"))
+
+    def test_find_lms_returns_name_or_path(self):
+        self.assertIn("lms", pipeline.find_lms())
+
+
+if __name__ == "__main__":
+    unittest.main()

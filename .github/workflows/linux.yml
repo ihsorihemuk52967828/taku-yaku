@@ -1,0 +1,53 @@
+name: Linux build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, main]
+
+jobs:
+  build:
+    name: Linux (${{ matrix.label }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # glibcの互換性のため、少し古めのUbuntuで作る
+          - label: x64
+            runner: ubuntu-22.04
+          - label: arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Run tests
+        run: python -m unittest discover -t . -s tests -p "test_*.py"
+
+      - name: Build TakuYaku
+        run: python -m PyInstaller TakuYaku.spec --noconfirm
+
+      - name: Smoke test
+        run: |
+          ./dist/TakuYaku/TakuYaku --help
+          ./dist/TakuYaku/TakuYaku --run-pipeline --help
+
+      - name: Package as tar.gz
+        run: |
+          VERSION=$(python -c "import launcher; print(launcher.VERSION)")
+          tar -czf "TakuYaku-${VERSION}-linux-${{ matrix.label }}.tar.gz" -C dist TakuYaku
+          sha256sum "TakuYaku-${VERSION}-linux-${{ matrix.label }}.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TakuYaku-linux-${{ matrix.label }}
+          path: TakuYaku-*-linux-${{ matrix.label }}.tar.gz
