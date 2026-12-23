@@ -49,6 +49,32 @@ class LauncherTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("同じ", error)
 
+    def test_installer_download_sends_user_agent(self):
+        # 公式サイトはPython既定の名乗りを403で断る（2026-12-23確認）。
+        seen = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b"#!/bin/sh\n"
+
+        def fake_urlopen(request, timeout=None):
+            seen["ua"] = request.get_header("User-agent")
+            return FakeResponse()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            with mock.patch.object(launcher.urllib.request, "urlopen",
+                                   fake_urlopen), \
+                    mock.patch.object(job, "run_command", return_value=0):
+                self.assertTrue(job._install_llmster())
+        self.assertIn("Mozilla/5.0", seen["ua"])
+
     def test_html_has_next_actions(self):
         for text in ("セットアップを開始", "③ 翻訳を開始", "中断",
                      "④ 出力フォルダを開く", "記録をすべてコピー"):

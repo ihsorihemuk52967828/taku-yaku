@@ -347,7 +347,7 @@ class Job:
         self.log(f"このパソコン: {platform.system()} / {platform.machine()} / "
                  f"メモリ約{mem_gb:.0f}GB / 空き約{free_gb:.0f}GB")
         self.log(f"作業フォルダ: {self.root}")
-        if 0 < mem_gb < 16:
+        if 0 < mem_gb < 15:
             self.log("注意: メモリが16GB未満です。翻訳モデル（約5.3GB）は動く可能性がありますが、他のアプリを閉じて使う方が安定します。")
         if free_gb < 10:
             self._finish("failed", f"空き容量が約{free_gb:.0f}GBしかありません。モデル等で約6GB使うため、10GB以上の空きを用意してから、もう一度押してください。")
@@ -437,8 +437,12 @@ class Job:
             script = self.root / "llmster-install.sh"
             cmd = ["bash", str(script)]
         self.log(f"画面なし版 llmster を公式サイトから取得します（{url}）。")
+        # 公式サイトはPython既定の名乗りでの取得を403で断るため、
+        # ブラウザ相当の名乗りを付ける（2026-12-23、debianarmで確認）。
+        request = urllib.request.Request(
+            url, headers={"User-Agent": f"Mozilla/5.0 TakuYaku/{VERSION}"})
         try:
-            with urllib.request.urlopen(url, timeout=60) as resp:
+            with urllib.request.urlopen(request, timeout=60) as resp:
                 script.write_bytes(resp.read())
         except (urllib.error.URLError, OSError) as exc:
             self.log(f"取得に失敗しました: {exc}")
