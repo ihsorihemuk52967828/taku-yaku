@@ -47,6 +47,23 @@ def find_lms() -> str:
     return "lms.exe" if sys.platform.startswith("win") else "lms"
 
 
+def external_env() -> dict:
+    """外部コマンド（lms等）へ渡す環境。
+
+    PyInstallerが同梱物への道筋をLD_LIBRARY_PATH等へ入れるため、そのまま
+    渡すと外部コマンドが同梱の古いOpenSSL等を拾って動かなくなることがある
+    （2026-12-23、debianarmのllmster導入で確認）。起動前の値に戻す。
+    """
+    env = dict(os.environ)
+    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        orig = env.pop(var + "_ORIG", None)
+        if orig:
+            env[var] = orig
+        elif getattr(sys, "frozen", False):
+            env.pop(var, None)
+    return env
+
+
 def script_cmd(script_name: str) -> list[str]:
     """子スクリプトの起動コマンド。単体実行ファイル（PyInstaller）では
     自分自身の隠しモードで同じスクリプトを実行する。"""
@@ -167,11 +184,12 @@ def main() -> int:
         lms = find_lms()
         print("\n判定モデルへ自動で切り替えています。お待ちください。", flush=True)
         subprocess.run([lms, "unload", args.model],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env=external_env())
         loaded = subprocess.run(
             [lms, "load", args.judge_model, "--context-length", "8192", "-y"],
             capture_output=True, text=True,
-            encoding="utf-8", errors="replace")
+            encoding="utf-8", errors="replace", env=external_env())
         if loaded.returncode != 0:
             print("判定モデルを読み込めませんでした（メモリ不足の可能性があります）。")
             print("翻訳と逆翻訳照合の結果は出力済みです。判定だけ後で実行できます。")

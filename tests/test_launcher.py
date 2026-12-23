@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import launcher  # noqa: E402
 import pipeline  # noqa: E402
+import translate_pdf  # noqa: E402
 
 
 class LauncherTest(unittest.TestCase):
@@ -82,6 +83,18 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("/usr/sbin", parts)
         self.assertIn("/sbin", parts)
 
+    def test_child_env_restores_library_path(self):
+        # 同梱物の道筋を子プロセスへ渡すと、システムのcurlが
+        # 同梱の古いOpenSSLを拾って動かなくなる。
+        with unittest.mock.patch.dict(
+            os.environ,
+            {"LD_LIBRARY_PATH": "/bundled/_internal",
+             "LD_LIBRARY_PATH_ORIG": "/usr/lib"},
+        ):
+            env = launcher.child_env()
+        self.assertEqual(env["LD_LIBRARY_PATH"], "/usr/lib")
+        self.assertNotIn("LD_LIBRARY_PATH_ORIG", env)
+
     def test_html_has_next_actions(self):
         for text in ("セットアップを開始", "③ 翻訳を開始", "中断",
                      "④ 出力フォルダを開く", "記録をすべてコピー"):
@@ -93,6 +106,18 @@ class PipelinePlatformTest(unittest.TestCase):
         cmd = pipeline.script_cmd("translate_pdf.py")
         self.assertEqual(cmd[0], sys.executable)
         self.assertTrue(cmd[1].endswith("translate_pdf.py"))
+
+    def test_external_env_restores_library_path(self):
+        # 判定モデル切替のlmsも、同梱物の道筋を渡さない。
+        with unittest.mock.patch.dict(
+            os.environ,
+            {"LD_LIBRARY_PATH": "/bundled/_internal",
+             "LD_LIBRARY_PATH_ORIG": "/usr/lib"},
+        ):
+            self.assertEqual(
+                pipeline.external_env()["LD_LIBRARY_PATH"], "/usr/lib")
+            self.assertEqual(
+                translate_pdf.external_env()["LD_LIBRARY_PATH"], "/usr/lib")
 
     def test_find_lms_returns_name_or_path(self):
         self.assertIn("lms", pipeline.find_lms())

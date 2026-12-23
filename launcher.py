@@ -112,6 +112,7 @@ def model_downloaded(lms: str | None) -> bool:
         result = subprocess.run(
             [lms, "ls"], capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=30,
+            env=child_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -159,15 +160,26 @@ def open_folder(path: Path) -> None:
     if IS_WINDOWS:
         os.startfile(str(path))  # type: ignore[attr-defined]
     elif IS_MAC:
-        subprocess.Popen(["open", str(path)])
+        subprocess.Popen(["open", str(path)], env=child_env())
     else:
-        subprocess.Popen(["xdg-open", str(path)])
+        subprocess.Popen(["xdg-open", str(path)], env=child_env())
 
 
 def child_env() -> dict:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    # PyInstallerが同梱物への道筋をLD_LIBRARY_PATH等へ入れるため、
+    # システムのcurl等が同梱の古いOpenSSLを拾って動かなくなる
+    # （2026-12-23、debianarmのllmster導入で確認）。子プロセスへは
+    # 起動前の値に戻して渡す。宅訳自身の子プロセスは、起動時に
+    # PyInstallerが改めて設定する。
+    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        orig = env.pop(var + "_ORIG", None)
+        if orig:
+            env[var] = orig
+        elif getattr(sys, "frozen", False):
+            env.pop(var, None)
     if not IS_WINDOWS:
         # Debianでは ldconfig が /usr/sbin にあり、通常利用者のPATHに
         # 入っていない。llmsterの導入スクリプトがそれを要求する
@@ -466,6 +478,8 @@ class Job:
     def _make_test_pdf(self, path: Path) -> bool:
         try:
             import pymupdf
+            if not hasattr(pymupdf, "open"):
+                raise ImportError("pymupdfにopenがありません")
         except ImportError:
             try:
                 import fitz as pymupdf  # type: ignore[no-redef]
@@ -608,7 +622,8 @@ class Job:
         for model in (self.settings["translate_model"], self.settings["judge_model"]):
             subprocess.run([lms, "unload", str(model)],
                            capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=60)
+                           encoding="utf-8", errors="replace", timeout=60,
+                           env=child_env())
         self.log("モデルを取り外しました。")
 
 

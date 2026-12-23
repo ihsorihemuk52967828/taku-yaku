@@ -29,6 +29,23 @@ from pathlib import Path
 
 PROMPT_VERSION = "2026-12-14-v2"
 
+
+def external_env() -> dict:
+    """外部コマンド（tesseract、pdftotext）へ渡す環境。
+
+    PyInstallerが同梱物への道筋をLD_LIBRARY_PATH等へ入れるため、そのまま
+    渡すと外部コマンドが同梱の古いOpenSSL等を拾って動かなくなることがある
+    （2026-12-23、debianarmのllmster導入で確認）。起動前の値に戻す。
+    """
+    env = dict(os.environ)
+    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        orig = env.pop(var + "_ORIG", None)
+        if orig:
+            env[var] = orig
+        elif getattr(sys, "frozen", False):
+            env.pop(var, None)
+    return env
+
 # code -> (Japanese name, English name, Tesseract language code)
 LANGUAGES = {
     "en": ("英語", "English", "eng"),
@@ -118,6 +135,8 @@ def extract_page_text(page) -> str:
 def load_pymupdf():
     try:
         import pymupdf
+        if not hasattr(pymupdf, "open"):
+            raise ImportError("pymupdfにopenがありません")
         return pymupdf
     except ImportError:
         try:
@@ -141,7 +160,7 @@ def ocr_pages(pdf: Path, page_numbers: list[int],
     tess_lang = LANGUAGES[source_lang][2]
     try:
         listed = subprocess.run(
-            [tesseract, "--list-langs"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+            [tesseract, "--list-langs"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=external_env(),
         ).stdout.split()
     except OSError:
         listed = []
@@ -167,7 +186,7 @@ def ocr_pages(pdf: Path, page_numbers: list[int],
                 result = subprocess.run(
                     [tesseract, str(image), "stdout", "-l", tess_lang,
                      "--psm", "1"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=external_env(),
                 )
                 if result.returncode == 0:
                     pages[page_no - 1] = result.stdout
@@ -204,7 +223,7 @@ def extract_pages(pdf: Path) -> list[str]:
             [pdftotext, "-enc", "UTF-8", str(pdf), "-"],
             check=True,
             capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
+            text=True, encoding="utf-8", errors="replace", env=external_env(),
         )
         pages = result.stdout.split("\f")
         if pages and not pages[-1].strip():
