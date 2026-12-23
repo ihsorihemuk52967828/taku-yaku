@@ -80,6 +80,17 @@ class LauncherTest(unittest.TestCase):
         # 確認する文脈を渡す（2026-12-23、Windowsで確認）。
         self.assertIsNotNone(seen["context"])
 
+    def test_daemon_up_retries(self):
+        # 導入直後の起動失敗は、待って繰り返す（2026-12-23、Windows）。
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            with mock.patch.object(job, "run_command",
+                                   side_effect=[1, 1, 0]) as run, \
+                    mock.patch.object(launcher.time, "sleep") as sleep:
+                self.assertTrue(job._daemon_up("lms"))
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(sleep.call_count, 2)
+
     @unittest.skipIf(launcher.IS_WINDOWS, "Windows以外での確認")
     def test_child_env_path_has_sbin(self):
         # Debianのldconfigは/usr/sbinにあり、llmster導入が要求する。

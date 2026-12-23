@@ -415,7 +415,7 @@ class Job:
             return
 
         self.set_stage("【2/5】LM Studioを起動しています")
-        self.run_command([lms, "daemon", "up"], "llmsterを起動します")
+        self._daemon_up(lms)
         self.run_command([lms, "runtime", "update", "llama.cpp"],
                          "llama.cppランタイムを更新します（失敗しても続行します）")
 
@@ -464,6 +464,20 @@ class Job:
         self.log("\n■■■■ セットアップ完了 ■■■■")
         self.log("PDFを落として、「③ 翻訳を開始」を押してください。")
         self._finish("done", "セットアップ完了。次はPDFを落として、「③ 翻訳を開始」を押してください。")
+
+    def _daemon_up(self, lms: str) -> bool:
+        # 導入直後は起動が間に合わず失敗することがある
+        # （2026-12-23、Windowsで確認）。少し待って繰り返す。
+        for attempt in range(1, 7):
+            code = self.run_command([lms, "daemon", "up"],
+                                    "llmsterを起動します")
+            if code == 0:
+                return True
+            if self.cancel_requested or attempt == 6:
+                break
+            self.log("起動を待っています。5秒後に、もう一度試します。")
+            time.sleep(5)
+        return False
 
     def _install_llmster(self) -> bool:
         if IS_WINDOWS:
@@ -517,7 +531,7 @@ class Job:
             self.log(f"翻訳モデル（{model}）は読み込み済みです。")
             return True
         if models is None:
-            self.run_command([lms, "daemon", "up"], "llmsterを起動します")
+            self._daemon_up(lms)
             self.run_command([lms, "server", "start", "--port", "1234"],
                              "ローカルサーバーを起動します")
             for _ in range(15):
