@@ -23,6 +23,7 @@ import platform
 import secrets
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import threading
@@ -190,6 +191,17 @@ def child_env() -> dict:
                 parts.append(extra)
         env["PATH"] = os.pathsep.join(parts)
     return env
+
+
+def https_context() -> ssl.SSLContext:
+    # 配布物のPythonには証明書の一覧が入っておらず、Windowsでは
+    # 公式サイトの証明書を確認できない（2026-12-23、Windows ARM64で
+    # CERTIFICATE_VERIFY_FAILEDを確認）。同梱したcertifiの一覧を使う。
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
 
 
 class Job:
@@ -468,7 +480,8 @@ class Job:
         request = urllib.request.Request(
             url, headers={"User-Agent": f"Mozilla/5.0 TakuYaku/{VERSION}"})
         try:
-            with urllib.request.urlopen(request, timeout=60) as resp:
+            with urllib.request.urlopen(
+                    request, timeout=60, context=https_context()) as resp:
                 script.write_bytes(resp.read())
         except (urllib.error.URLError, OSError) as exc:
             self.log(f"取得に失敗しました: {exc}")

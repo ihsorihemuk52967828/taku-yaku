@@ -64,8 +64,9 @@ class LauncherTest(unittest.TestCase):
             def read(self):
                 return b"#!/bin/sh\n"
 
-        def fake_urlopen(request, timeout=None):
+        def fake_urlopen(request, timeout=None, context=None):
             seen["ua"] = request.get_header("User-agent")
+            seen["context"] = context
             return FakeResponse()
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,6 +76,9 @@ class LauncherTest(unittest.TestCase):
                     mock.patch.object(job, "run_command", return_value=0):
                 self.assertTrue(job._install_llmster())
         self.assertIn("Mozilla/5.0", seen["ua"])
+        # 配布物のPythonには証明書の一覧がないため、同梱のcertifiで
+        # 確認する文脈を渡す（2026-12-23、Windowsで確認）。
+        self.assertIsNotNone(seen["context"])
 
     @unittest.skipIf(launcher.IS_WINDOWS, "Windows以外での確認")
     def test_child_env_path_has_sbin(self):
