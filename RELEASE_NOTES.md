@@ -8,7 +8,7 @@
 - Windows版は署名をしていないため、初回にSmartScreenの警告が出ることがあります。「詳細情報」を押してから「実行」を押してください。
 - Windows／Linux版の出力先は、作業フォルダ（Windowsは `%LOCALAPPDATA%\TakuYaku`、Linuxは `~/.local/share/TakuYaku`）の下の `output/<PDF名>/` です。完了画面の「④ 出力フォルダを開く」で開けます。
 - 翻訳モデルの速度は、x64の実機（できればGPU搭載、メモリ16GB以上）での確認がまだ済んでおりません。CPUだけで動かす場合は、1本の論文に長い時間がかかる可能性があります。
-- macOS版（宅訳.dmg）は従来どおりです。
+- macOS版（TakuYaku-0.3.0.dmg）は従来どおりです。
 
 ## できること
 
