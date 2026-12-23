@@ -164,6 +164,22 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+def child_env() -> dict:
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    if not IS_WINDOWS:
+        # Debianでは ldconfig が /usr/sbin にあり、通常利用者のPATHに
+        # 入っていない。llmsterの導入スクリプトがそれを要求する
+        # （2026-12-23、debianarmで確認）。
+        parts = env.get("PATH", "").split(os.pathsep)
+        for extra in ("/usr/sbin", "/sbin", "/usr/local/bin"):
+            if extra not in parts:
+                parts.append(extra)
+        env["PATH"] = os.pathsep.join(parts)
+    return env
+
+
 class Job:
     """セットアップ／翻訳の実行状態。画面はこれを定期的に読む。"""
 
@@ -246,9 +262,7 @@ class Job:
     def run_command(self, cmd: list[str], label: str) -> int:
         self.log(f"\n=== {label} ===")
         self.log("+ " + " ".join(cmd))
-        env = dict(os.environ)
-        env["PYTHONUTF8"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
+        env = child_env()
         kwargs: dict = {
             "stdout": subprocess.PIPE,
             "stderr": subprocess.STDOUT,

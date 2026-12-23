@@ -75,6 +75,13 @@ class LauncherTest(unittest.TestCase):
                 self.assertTrue(job._install_llmster())
         self.assertIn("Mozilla/5.0", seen["ua"])
 
+    @unittest.skipIf(launcher.IS_WINDOWS, "Windows以外での確認")
+    def test_child_env_path_has_sbin(self):
+        # Debianのldconfigは/usr/sbinにあり、llmster導入が要求する。
+        parts = launcher.child_env()["PATH"].split(os.pathsep)
+        self.assertIn("/usr/sbin", parts)
+        self.assertIn("/sbin", parts)
+
     def test_html_has_next_actions(self):
         for text in ("セットアップを開始", "③ 翻訳を開始", "中断",
                      "④ 出力フォルダを開く", "記録をすべてコピー"):
