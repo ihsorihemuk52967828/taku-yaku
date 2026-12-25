@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import check_translation  # noqa: E402
 import launcher  # noqa: E402
 import pipeline  # noqa: E402
 import translate_pdf  # noqa: E402
@@ -14,7 +15,7 @@ import translate_pdf  # noqa: E402
 
 class LauncherTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(launcher.VERSION, "0.3.0")
+        self.assertEqual(launcher.VERSION, "0.4.0")
 
     def test_data_dir_override(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,8 +113,91 @@ class LauncherTest(unittest.TestCase):
 
     def test_html_has_next_actions(self):
         for text in ("セットアップを開始", "③ 翻訳を開始", "中断",
-                     "④ 出力フォルダを開く", "記録をすべてコピー"):
+                     "④ 出力フォルダを開く", "記録をすべてコピー",
+                     "PDFを翻訳", "テキストを翻訳", "訳文をコピー",
+                     "論文・レポートなどの文書（PDF・テキスト）"):
             self.assertIn(text, launcher.HTML)
+
+    def test_accept_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            ok, error = job.accept_text("This is a test.\n\nSecond paragraph.")
+            self.assertTrue(ok, error)
+            self.assertEqual(job.input_kind, "text")
+            self.assertTrue(job.pdf_path.is_file())
+            self.assertIn("Second paragraph",
+                          job.pdf_path.read_text(encoding="utf-8"))
+            ok, error = job.accept_text("   ")
+            self.assertFalse(ok)
+            self.assertIn("貼り付け", error)
+
+    def test_accept_text_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            ok, error = job.accept_input_file(
+                "note.md", "# Title\n\nBody text.".encode("utf-8"))
+            self.assertTrue(ok, error)
+            self.assertEqual(job.input_kind, "text")
+            self.assertEqual(job.pdf_name, "note.md")
+            ok, error = job.accept_input_file("note.docx", b"PK\x03\x04")
+            self.assertFalse(ok)
+            ok, error = job.accept_input_file(
+                "note.txt", "日本語".encode("shift_jis"))
+            self.assertFalse(ok)
+            self.assertIn("UTF-8", error)
+
+    def test_start_text_mode_without_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            ok, error = job.start_translation(mode="text", text="")
+            self.assertFalse(ok)
+            self.assertIn("テキスト", error)
+
+    def test_load_result_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = launcher.Job(root)
+            out = root / "output" / "text-1"
+            out.mkdir(parents=True)
+            (out / "text-1_ja.md").write_text(
+                "# text-1（日本語訳）\n\n<!-- model: x -->\n\n訳文です。\n",
+                encoding="utf-8")
+            job._load_result_text(root / "text-1.txt", out,
+                                  {"target_lang": "ja"})
+            self.assertEqual(job.result_text, "訳文です。")
+            self.assertFalse(job.result_truncated)
+
+
+class TextInputTest(unittest.TestCase):
+    def test_is_text_input(self):
+        self.assertTrue(translate_pdf.is_text_input(Path("a.txt")))
+        self.assertTrue(translate_pdf.is_text_input(Path("a.MD")))
+        self.assertFalse(translate_pdf.is_text_input(Path("a.pdf")))
+
+    def test_read_text_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.txt"
+            path.write_text("Hello.\n", encoding="utf-8")
+            self.assertEqual(translate_pdf.read_text_input(path), "Hello.\n")
+            path.write_bytes("日本語".encode("shift_jis"))
+            with self.assertRaises(SystemExit):
+                translate_pdf.read_text_input(path)
+            path.write_text("  \n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                translate_pdf.read_text_input(path)
+
+
+    def test_parse_bilingual_without_pages(self):
+        # テキスト入力の対訳見出しには頁表示がない。
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "note_bilingual.md"
+            path.write_text(
+                "# note（対訳）\n\n## chunk 1\n\n### 原文\n\nHello.\n\n"
+                "### 訳文\n\nこんにちは。\n", encoding="utf-8")
+            chunks = check_translation.parse_bilingual(path)
+            self.assertEqual(len(chunks), 1)
+            self.assertEqual(chunks[0]["pages"], [1, 1])
+            self.assertEqual(chunks[0]["translation"], "こんにちは。")
 
 
 class PipelinePlatformTest(unittest.TestCase):

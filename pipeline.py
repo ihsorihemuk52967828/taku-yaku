@@ -95,9 +95,11 @@ def main() -> int:
         except (AttributeError, ValueError):
             pass
     parser = argparse.ArgumentParser(
-        description="論文PDFの翻訳から点検までを一括実行する（既定: 英語→日本語）"
+        description="文書（PDF・テキスト）の翻訳から点検までを一括実行する"
+                    "（既定: 英語→日本語）"
     )
-    parser.add_argument("pdf", type=Path)
+    parser.add_argument("input", type=Path,
+                        help="入力ファイル（PDF、またはUTF-8の.txt／.md）")
     parser.add_argument("--model", default="plamo-3-translate-8b",
                         help="翻訳・逆翻訳モデル（既定 plamo-3-translate-8b）")
     parser.add_argument("--judge-model", default="openai/gpt-oss-20b",
@@ -132,8 +134,9 @@ def main() -> int:
     if args.source_lang == args.target_lang:
         raise SystemExit("原文の言語と訳文の言語が同じです。")
 
+    args.pdf = args.input  # 以下の処理は入力の種類によらず共通
     if not args.pdf.is_file():
-        raise SystemExit(f"PDFが見つかりません: {args.pdf}")
+        raise SystemExit(f"入力ファイルが見つかりません: {args.pdf}")
     out_dir = args.out_dir or args.pdf.parent
     stem = args.pdf.stem
     bilingual = out_dir / f"{stem}_bilingual.md"

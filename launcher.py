@@ -6,9 +6,11 @@ Gyoseki方式：ローカルWeb画面を単体実行ファイルにし、翻訳�
 次に押すボタンを1つだけ示す。初回セットアップ（LM Studio画面なし版
 llmsterと翻訳モデルの取得、動作確認）も画面内で行う。
 
-出力先はPDFと同じフォルダではなく、作業フォルダの下のPDF名ごとの
-フォルダである（ブラウザへ落としたPDFの元の場所は分からないため）。
-完了画面の「出力フォルダを開く」で開ける。
+入力はPDFとテキスト（貼り付け、または.txt／.mdファイル）の両方を受ける。
+出力先は入力と同じフォルダではなく、作業フォルダの下の入力名ごとの
+フォルダである（ブラウザへ落としたファイルの元の場所は分からないため）。
+完了画面の「出力フォルダを開く」で開ける。テキストの訳文は画面にも
+表示し、コピーできる。
 
 隠しモード（単体実行ファイルが子スクリプトを実行するため）:
   --run-pipeline / --run-translate / --run-check
@@ -17,6 +19,7 @@ llmsterと翻訳モデルの取得、動作確認）も画面内で行う。
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import platform
@@ -35,7 +38,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 MODEL = "plamo-3-translate-8b"
 MODEL_SPEC = "https://huggingface.co/pfnet/plamo-3-translate-8b-GGUF@Q4_K_M"
 BASE_URL = "http://127.0.0.1:1234/v1"
@@ -213,8 +216,11 @@ class Job:
         self.status = "idle"  # idle/setup/running/done/failed/cancelled/partial
         self.stage = ""
         self.log_lines: list[str] = []
-        self.pdf_name = ""
+        self.pdf_name = ""  # 入力ファイル名（PDF・テキスト共通）
         self.pdf_path: Path | None = None
+        self.input_kind = ""  # "pdf" / "text" / ""
+        self.result_text = ""
+        self.result_truncated = False
         self.output_dir: Path | None = None
         self.proc: subprocess.Popen | None = None
         self.cancel_requested = False
@@ -269,6 +275,10 @@ class Job:
                 "stage": self.stage,
                 "log": "\n".join(self.log_lines),
                 "pdf_name": self.pdf_name,
+                "input_name": self.pdf_name,
+                "input_kind": self.input_kind,
+                "result_text": self.result_text,
+                "result_truncated": self.result_truncated,
                 "output_dir": str(self.output_dir) if self.output_dir else "",
                 "data_dir": str(self.root),
                 "glossary_path": str(self.root / "glossary.tsv"),
@@ -358,7 +368,7 @@ class Job:
         with self.lock:
             if self.cancel_requested and status != "done":
                 status = "cancelled"
-                stage = "中断しました。完了分はキャッシュに残っておりますので、同じPDFで再開できます。"
+                stage = "中断しました。完了分はキャッシュに残っておりますので、同じ入力で再開できます。"
             self.status = status
             self.stage = stage
             self.proc = None
@@ -462,8 +472,8 @@ class Job:
             return
         (self.root / ".setup-done").write_text(VERSION + "\n", encoding="utf-8")
         self.log("\n■■■■ セットアップ完了 ■■■■")
-        self.log("PDFを落として、「③ 翻訳を開始」を押してください。")
-        self._finish("done", "セットアップ完了。次はPDFを落として、「③ 翻訳を開始」を押してください。")
+        self.log("PDFを落とすか、テキストを貼って、「③ 翻訳を開始」を押してください。")
+        self._finish("done", "セットアップ完了。次はPDFを落とすか、テキストを貼って、「③ 翻訳を開始」を押してください。")
 
     def _daemon_up(self, lms: str) -> bool:
         # 導入直後は起動が間に合わず失敗することがある
@@ -576,12 +586,101 @@ class Job:
             self.log(f"訳語集 {glossary_path} がないため、訳語集なしで実行します。")
         return cmd
 
-    def start_translation(self) -> tuple[bool, str]:
+    # -- 入力の受け付け -------------------------------------------------
+    def accept_input_file(self, filename: str,
+                          data: bytes) -> tuple[bool, str]:
+        """落とされたPDF／テキストファイルを受け取る。"""
+        name = Path(filename).name
+        suffix = Path(name).suffix.lower()
+        if suffix == ".pdf":
+            kind = "pdf"
+            if not data.startswith(b"%PDF"):
+                return False, "PDFとして読み取れませんでした。"
+            if len(data) > 200 * 1024 * 1024:
+                return False, "PDFの大きさが範囲外です（200MBまで）。"
+        elif suffix in (".txt", ".md", ".markdown"):
+            kind = "text"
+            if len(data) > 20 * 1024 * 1024:
+                return False, "テキストの大きさが範囲外です（20MBまで）。"
+            try:
+                text = data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                return False, ("テキストをUTF-8として読み取れませんでした。"
+                               "UTF-8で保存し直してください。")
+            if not text.strip():
+                return False, "テキストが空です。"
+        else:
+            return False, "PDF、またはテキスト（.txt／.md）ファイルを選んでください。"
+        if not data:
+            return False, "ファイルが空です。"
+        stem = Path(name).stem or "document"
+        input_dir = self.root / "input" / stem
+        output_dir = self.root / "output" / stem
+        input_dir.mkdir(parents=True, exist_ok=True)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        input_path = input_dir / name
+        input_path.write_bytes(data)
+        with self.lock:
+            if self.status in ("setup", "running"):
+                return False, "実行中です。終わってから落としてください。"
+            self.pdf_name = name
+            self.pdf_path = input_path
+            self.input_kind = kind
+            self.result_text = ""
+            self.result_truncated = False
+            self.output_dir = output_dir
+            self.status = "idle"
+            self.stage = ""
+        label = "PDF" if kind == "pdf" else "テキスト"
+        self.log(f"{label}を受け取りました: {name}")
+        self.log(f"出力フォルダ: {output_dir}")
+        return True, ""
+
+    def accept_text(self, text: str) -> tuple[bool, str]:
+        """貼り付けられたテキストを受け取る。"""
+        if not text.strip():
+            return False, "テキストを貼り付けてください。"
+        if len(text) > 2_000_000:
+            return False, "テキストが長すぎます（200万文字まで）。"
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        stem = f"text-{stamp}"
+        input_dir = self.root / "input" / stem
+        output_dir = self.root / "output" / stem
+        input_dir.mkdir(parents=True, exist_ok=True)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        input_path = input_dir / f"{stem}.txt"
+        input_path.write_text(text, encoding="utf-8")
+        with self.lock:
+            if self.status in ("setup", "running"):
+                return False, "実行中です。終わってからお試しください。"
+            self.pdf_name = input_path.name
+            self.pdf_path = input_path
+            self.input_kind = "text"
+            self.result_text = ""
+            self.result_truncated = False
+            self.output_dir = output_dir
+            self.status = "idle"
+            self.stage = ""
+        self.log(f"テキストを受け取りました（{len(text):,}文字）")
+        self.log(f"出力フォルダ: {output_dir}")
+        return True, ""
+
+    def start_translation(self, mode: str = "",
+                          text: str = "") -> tuple[bool, str]:
+        if mode == "text" and text.strip():
+            ok, error = self.accept_text(text)
+            if not ok:
+                return False, error
         with self.lock:
             pdf_path, output_dir = self.pdf_path, self.output_dir
             settings = dict(self.settings)
-        if pdf_path is None or not pdf_path.is_file():
+            input_kind = self.input_kind
+        if mode == "text" and input_kind != "text":
+            return False, "先にテキストを貼り付けるか、テキストファイルを落としてください。"
+        if mode == "pdf" and input_kind != "pdf":
             return False, "先にPDFを落としてください。"
+        if pdf_path is None or not pdf_path.is_file():
+            return False, "先にPDFを落とすか、テキストを貼り付けてください。"
         if settings["source_lang"] == settings["target_lang"]:
             return False, "原文の言語と訳文の言語が同じです。どちらかを変更してください。"
         if not self._begin("running"):
@@ -602,7 +701,7 @@ class Job:
     def _translate_inner(self, pdf_path: Path, output_dir: Path,
                          settings: dict) -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
-        self.log(f"PDF: {pdf_path.name}")
+        self.log(f"入力: {pdf_path.name}")
         self.log(f"出力フォルダ: {output_dir}")
         lms = find_lms()
         if not lms:
@@ -626,8 +725,9 @@ class Job:
             return
         if code != 0:
             self.log("\n■■■■ 失敗して終了しました ■■■■")
-            self._finish("failed", "失敗して終了しました。記録をご確認ください。完了分はキャッシュに残っておりますので、原因を直して同じPDFで再開できます。")
+            self._finish("failed", "失敗して終了しました。記録をご確認ください。完了分はキャッシュに残っておりますので、原因を直して同じ入力で再開できます。")
             return
+        self._load_result_text(pdf_path, output_dir, settings)
         # pipeline.py は判定モデルを読み込めない場合も正常終了し、
         # その旨を記録に残す。その場合は部分完了として扱う。
         with self.lock:
@@ -640,6 +740,27 @@ class Job:
         self.log("\n■■■■ 終了しました ■■■■")
         self.log("訳文・対訳・点検報告は、出力フォルダに出力されています。")
         self._finish("done", "翻訳と点検が完了しました。次は「④ 出力フォルダを開く」を押してください。")
+
+    def _load_result_text(self, input_path: Path, output_dir: Path,
+                          settings: dict) -> None:
+        """訳文ファイルを読み、見出しと注記を除いて画面表示用に持つ。"""
+        result_path = output_dir / f"{input_path.stem}_{settings['target_lang']}.md"
+        try:
+            raw = result_path.read_text(encoding="utf-8")
+        except OSError:
+            return
+        lines = []
+        for line in raw.splitlines():
+            if line.startswith("# ") and not lines:
+                continue
+            if line.startswith("<!--") and line.endswith("-->"):
+                continue
+            lines.append(line)
+        text = "\n".join(lines).strip()
+        limit = 200_000
+        with self.lock:
+            self.result_truncated = len(text) > limit
+            self.result_text = text[:limit]
 
     def unload_models(self) -> None:
         lms = find_lms()
@@ -685,6 +806,10 @@ HTML = """<!DOCTYPE html>
   select, input[type=text] { font-size: 15px; padding: 5px; }
   #log { width: 100%; height: 300px; box-sizing: border-box; font-size: 13px;
          font-family: ui-monospace, Consolas, monospace; }
+  #inputText, #resultText { width: 100%; height: 180px; box-sizing: border-box;
+         font-size: 15px; font-family: inherit; }
+  .modeRow button[aria-pressed="true"] { background: #1a6fd4; border-color: #1a6fd4;
+         color: #fff; font-weight: 700; }
   .small { color: #555; font-size: 13px; word-break: break-all; }
   #stage { font-weight: 700; font-size: 16px; }
 </style>
@@ -692,7 +817,7 @@ HTML = """<!DOCTYPE html>
 <body>
 <main>
   <header><h1>宅訳</h1><span class="version" id="version"></span></header>
-  <div class="small">論文・レポートなどのPDF文書を、このパソコン上のローカルLLMで翻訳します。本文を外部サービスへ送りません。</div>
+  <div class="small">論文・レポートなどの文書（PDF・テキスト）を、このパソコン上のローカルLLMで翻訳します。本文を外部サービスへ送りません。</div>
   <div id="guide">確認中です…</div>
 
   <section id="setupSection">
@@ -704,12 +829,27 @@ HTML = """<!DOCTYPE html>
   </section>
 
   <section>
-    <div id="drop">① ここへPDFを落としてください<br>
-      <span class="small">または</span><br>
-      <button id="choose">① PDFを選ぶ</button>
-      <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+    <div class="row modeRow">
+      <button id="modePdf" aria-pressed="true">PDFを翻訳</button>
+      <button id="modeText" aria-pressed="false">テキストを翻訳</button>
     </div>
-    <div class="small" id="pdfInfo">PDFはまだ選ばれていません。</div>
+    <div id="pdfInput">
+      <div id="drop">① ここへPDFを落としてください<br>
+        <span class="small">または</span><br>
+        <button id="choose">① PDFを選ぶ</button>
+        <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+      </div>
+      <div class="small" id="pdfInfo">PDFはまだ選ばれていません。</div>
+    </div>
+    <div id="textInput" hidden>
+      <div class="small">① 翻訳するテキストを貼り付けてください。テキストファイル（.txt／.md）をこの欄へ落としても同じです。</div>
+      <textarea id="inputText" placeholder="ここへテキストを貼り付けてください"></textarea>
+      <div class="row">
+        <button id="chooseText">① テキストファイルを選ぶ</button>
+        <input type="file" id="textFile" accept=".txt,.md,.markdown,text/plain" hidden>
+        <span class="small" id="textInfo">テキストはまだありません。</span>
+      </div>
+    </div>
     <div class="row">
       <label>原文の言語 <select id="sourceLang"></select></label>
       <label>訳文の言語 <select id="targetLang"></select></label>
@@ -738,6 +878,14 @@ HTML = """<!DOCTYPE html>
     <div class="small" id="outputInfo"></div>
   </section>
 
+  <section id="resultSection" hidden>
+    <div class="row"><strong>訳文</strong>
+      <button id="copyResult">訳文をコピー</button>
+      <span class="small" id="resultInfo"></span>
+    </div>
+    <textarea id="resultText" readonly></textarea>
+  </section>
+
   <section>
     <div class="row"><strong>記録</strong>
       <button id="copyLog">記録をすべてコピー</button>
@@ -756,6 +904,7 @@ const TOKEN = "__TOKEN__";
 const LANGS = __LANGS__;
 let state = null;
 let settingsLoaded = false;
+let mode = "pdf";
 const $ = id => document.getElementById(id);
 for (const [code, name] of LANGS) {
   $("sourceLang").add(new Option(name, code));
@@ -785,8 +934,27 @@ for (const id of ["sourceLang","targetLang","style","glossary","judge",
                   "translateModel","judgeModel"]) {
   $(id).addEventListener("change", saveSettings);
 }
+function setMode(next) {
+  mode = next;
+  $("modePdf").setAttribute("aria-pressed", mode === "pdf" ? "true" : "false");
+  $("modeText").setAttribute("aria-pressed", mode === "text" ? "true" : "false");
+  $("pdfInput").hidden = mode !== "pdf";
+  $("textInput").hidden = mode !== "text";
+  refresh();
+}
+$("modePdf").onclick = () => setMode("pdf");
+$("modeText").onclick = () => setMode("text");
 $("choose").onclick = () => $("file").click();
 $("file").onchange = () => { if ($("file").files[0]) upload($("file").files[0]); };
+$("chooseText").onclick = () => $("textFile").click();
+$("textFile").onchange = () => { if ($("textFile").files[0]) upload($("textFile").files[0]); };
+$("inputText").addEventListener("input", () => refresh());
+const textArea = $("inputText");
+textArea.addEventListener("dragover", e => e.preventDefault());
+textArea.addEventListener("drop", e => {
+  const f = e.dataTransfer.files[0];
+  if (f) { e.preventDefault(); upload(f); }
+});
 const drop = $("drop");
 drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -798,23 +966,29 @@ drop.addEventListener("drop", e => {
 async function upload(file) {
   const res = await fetch("/api/upload?filename=" + encodeURIComponent(file.name), {
     method: "POST",
-    headers: {"Content-Type": "application/pdf", "X-Taku-Token": TOKEN},
+    headers: {"Content-Type": "application/octet-stream", "X-Taku-Token": TOKEN},
     body: file,
   });
   const data = await res.json();
-  if (!data.ok) alert(data.error || "PDFを受け取れませんでした。");
+  if (!data.ok) alert(data.error || "ファイルを受け取れませんでした。");
   refresh();
 }
 $("setup").onclick = async () => { await api("/api/setup"); refresh(); };
 $("start").onclick = async () => {
   await saveSettings();
-  const data = await api("/api/start");
+  const data = await api("/api/start",
+    {mode: mode, text: mode === "text" ? $("inputText").value : ""});
   if (!data.ok) alert(data.error || "開始できませんでした。");
   refresh();
 };
 $("cancel").onclick = async () => { await api("/api/cancel"); refresh(); };
 $("openOutput").onclick = async () => { await api("/api/open-output"); };
 $("unload").onclick = async () => { await api("/api/unload"); refresh(); };
+$("copyResult").onclick = async () => {
+  $("resultText").select();
+  try { await navigator.clipboard.writeText($("resultText").value); }
+  catch (e) { document.execCommand("copy"); }
+};
 $("copyLog").onclick = async () => {
   $("log").select();
   try { await navigator.clipboard.writeText($("log").value); }
@@ -827,7 +1001,10 @@ function guideText(s) {
   if (s.status === "done" || s.status === "partial" || s.status === "failed" ||
       s.status === "cancelled") return s.stage;
   if (s.setup_needed) return "初回セットアップが必要です。「セットアップを開始」を押してください。";
-  if (!s.pdf_name) return "PDFを落とすか①で選んでください。";
+  if (mode === "pdf" && s.input_kind !== "pdf")
+    return "PDFを落とすか①で選んでください。";
+  if (mode === "text" && !$("inputText").value.trim() && s.input_kind !== "text")
+    return "テキストを貼り付けるか、テキストファイルを落としてください。";
   if (s.settings.source_lang === s.settings.target_lang)
     return "原文の言語と訳文の言語が同じです。どちらかを変更してください。";
   return "次は「③ 翻訳を開始」を押してください。モデルの読み込みも自動で行います。";
@@ -857,16 +1034,32 @@ async function refresh() {
   $("setup").disabled = busy;
   $("setup").className = (!busy && s.setup_needed) ? "next" : "";
   $("choose").disabled = busy;
+  $("chooseText").disabled = busy;
+  $("modePdf").disabled = busy;
+  $("modeText").disabled = busy;
   const sameLang = $("sourceLang").value === $("targetLang").value;
-  $("start").disabled = busy || !s.pdf_name || sameLang || s.setup_needed;
+  const hasInput = mode === "pdf"
+    ? s.input_kind === "pdf"
+    : (!!$("inputText").value.trim() || s.input_kind === "text");
+  $("start").disabled = busy || !hasInput || sameLang || s.setup_needed;
   $("start").className = (!$("start").disabled) ? "next" : "";
   $("cancel").disabled = !busy;
   $("openOutput").disabled = busy || !s.output_dir;
   $("openOutput").className =
     (!busy && s.output_dir && (s.status === "done" || s.status === "partial")) ? "next" : "";
   $("unload").disabled = busy;
-  $("pdfInfo").textContent = s.pdf_name
-    ? "選んだPDF: " + s.pdf_name : "PDFはまだ選ばれていません。";
+  $("pdfInfo").textContent = s.input_kind === "pdf"
+    ? "選んだPDF: " + s.input_name : "PDFはまだ選ばれていません。";
+  $("textInfo").textContent = $("inputText").value.trim()
+    ? "貼り付けたテキスト: " + $("inputText").value.length + "文字"
+    : (s.input_kind === "text"
+        ? "選んだテキストファイル: " + s.input_name
+        : "テキストはまだありません。");
+  $("resultSection").hidden = !s.result_text;
+  if ($("resultText").value !== s.result_text) $("resultText").value = s.result_text;
+  $("resultInfo").textContent = s.result_truncated
+    ? "長いため先頭だけ表示しています。全文は出力フォルダの訳文ファイルにあります。"
+    : "";
   $("stage").textContent = s.stage ? "状態: " + s.stage : "";
   $("outputInfo").textContent = s.output_dir
     ? "出力フォルダ: " + s.output_dir : "";
@@ -959,7 +1152,10 @@ def make_handler(job: Job, token: str):
                 self._send_json({"ok": ok,
                                  "error": "" if ok else "実行中です。終わるまでお待ちください。"})
             elif parsed.path == "/api/start":
-                ok, error = job.start_translation()
+                ok, error = job.start_translation(
+                    mode=str(payload.get("mode", "")),
+                    text=str(payload.get("text", "")),
+                )
                 self._send_json({"ok": ok, "error": error})
             elif parsed.path == "/api/cancel":
                 job.cancel()
@@ -979,38 +1175,14 @@ def make_handler(job: Job, token: str):
         def _upload(self, parsed, length: int) -> None:
             query = urllib.parse.parse_qs(parsed.query)
             filename = Path(query.get("filename", ["document.pdf"])[0]).name
-            if not filename.lower().endswith(".pdf"):
-                self.rfile.read(length)
-                self._send_json({"ok": False, "error": "PDFファイルを選んでください。"})
-                return
             if length <= 0 or length > 200 * 1024 * 1024:
                 self.rfile.read(length)
-                self._send_json({"ok": False, "error": "PDFの大きさが範囲外です（200MBまで）。"})
+                self._send_json({"ok": False,
+                                 "error": "ファイルの大きさが範囲外です（200MBまで）。"})
                 return
             data = self.rfile.read(length)
-            if not data.startswith(b"%PDF"):
-                self._send_json({"ok": False, "error": "PDFとして読み取れませんでした。"})
-                return
-            stem = Path(filename).stem or "document"
-            input_dir = job.root / "input" / stem
-            output_dir = job.root / "output" / stem
-            input_dir.mkdir(parents=True, exist_ok=True)
-            output_dir.mkdir(parents=True, exist_ok=True)
-            pdf_path = input_dir / filename
-            pdf_path.write_bytes(data)
-            with job.lock:
-                if job.status in ("setup", "running"):
-                    self._send_json({"ok": False,
-                                     "error": "実行中です。終わってから落としてください。"})
-                    return
-                job.pdf_name = filename
-                job.pdf_path = pdf_path
-                job.output_dir = output_dir
-                job.status = "idle"
-                job.stage = ""
-            job.log(f"PDFを受け取りました: {filename}")
-            job.log(f"出力フォルダ: {output_dir}")
-            self._send_json({"ok": True})
+            ok, error = job.accept_input_file(filename, data)
+            self._send_json({"ok": ok, "error": error})
 
     return Handler
 

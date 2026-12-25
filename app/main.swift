@@ -1,5 +1,5 @@
 // 宅訳.app
-// 英文論文PDFを、翻訳（PLaMo）→点検（逆翻訳照合）→LLM判定の順に
+// 文書（PDF・テキスト）を、翻訳（PLaMo）→点検（逆翻訳照合）→LLM判定の順に
 // 対話的に処理する小さなアプリケーション。
 // 実体は ~/pdf-translate/pipeline.py で、このアプリは画面と入出力だけを持つ。
 
@@ -21,7 +21,7 @@ override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
 guard let urls = sender.draggingPasteboard.readObjects(
 forClasses: [NSURL.self],
 options: [.urlReadingFileURLsOnly: true]) as? [URL],
-let pdf = urls.first(where: { $0.pathExtension.lowercased() == "pdf"})
+let pdf = urls.first(where: { ["pdf", "txt", "md", "markdown"].contains($0.pathExtension.lowercased())})
 else { return false}
 onDropPDF?(pdf.path)
 return true
@@ -64,6 +64,8 @@ var progressBar: NSProgressIndicator!
 var switchButton: NSButton!
 var guideLabel: NSTextField!
 var chooseButton: NSButton!
+var pasteButton: NSButton!
+var copyResultButton: NSButton!
 var loadButton: NSButton!
 var plamoLoaded = false
 var judgeLoaded = false
@@ -160,7 +162,7 @@ self?.refreshModelStatus()
 if setupNeeded {
 appendLog("初回セットアップが必要です。右上の「セットアップを開始」を押してください。翻訳モデル等、合計約6GBをダウンロードします。\n")
 } else {
-appendLog("論文PDFを落とすか①で選び、③「翻訳を開始」を押してください。モデルの読み込みは自動です（②は予備です）。\n")
+appendLog("文書（PDF・テキスト）を落とすか①で選ぶか、テキストを貼り付けて、③「翻訳を開始」を押してください。モデルの読み込みは自動です（②は予備です）。\n")
 }
 appendLog("LLM判定まで行う場合も、モデル切り替えは自動です。ターミナル操作は不要です。\n")
 }
@@ -207,14 +209,15 @@ return btn
 }
 
 // 上から下へ、番号の順に進める配置
-guideLabel = label("論文PDFをこの画面へ落としてください。", NSRect(x: 20, y: 716, width: 480, height: 24))
+guideLabel = label("文書（PDF・テキスト）をこの画面へ落としてください。", NSRect(x: 20, y: 716, width: 480, height: 24))
 guideLabel.font = NSFont.boldSystemFont(ofSize: 14)
 setupButton = button("セットアップを開始", NSRect(x: 510, y: 712, width: 250, height: 32), #selector(runSetup))
 setupButton.isHidden = true
 
-chooseButton = button("① PDFを選ぶ", NSRect(x: 20, y: 676, width: 150, height: 32), #selector(choosePDF))
-pathField = NSTextField(frame: NSRect(x: 180, y: 680, width: 580, height: 24))
-pathField.placeholderString = "ここへPDFをドラッグ＆ドロップしても指定できます"
+chooseButton = button("① 文書を選ぶ", NSRect(x: 20, y: 676, width: 140, height: 32), #selector(choosePDF))
+pathField = NSTextField(frame: NSRect(x: 170, y: 680, width: 380, height: 24))
+pathField.placeholderString = "PDF・テキストを落としても指定できます"
+pasteButton = button("① テキストを貼り付ける", NSRect(x: 560, y: 676, width: 200, height: 32), #selector(pasteText))
 pathField.isEditable = false
 drop.addSubview(pathField)
 
@@ -250,6 +253,8 @@ drop.addSubview(progressBar)
 openButton = button("④ 出力フォルダを開く", NSRect(x: 20, y: 438, width: 230, height: 32), #selector(openOutputFolder))
 openButton.isEnabled = false
 _ = button("モデルを取り外す", NSRect(x: 260, y: 438, width: 170, height: 32), #selector(unloadModels))
+copyResultButton = button("訳文をコピー", NSRect(x: 440, y: 438, width: 170, height: 32), #selector(copyResult))
+copyResultButton.isEnabled = false
 _ = label("判定・言語（設定メニュー）・訳語集・文体は、③「翻訳を開始」を押す前に選んでください。", NSRect(x: 20, y: 402, width: 740, height: 22))
 
 _ = button("記録をすべてコピー", NSRect(x: 590, y: 336, width: 170, height: 28), #selector(copyLog))
@@ -292,6 +297,8 @@ runButton.isEnabled = process == nil && loadingPlamo == false && settingUp == fa
 let busy = process != nil || loadingPlamo || settingUp
 stopButton.isEnabled = busy
 chooseButton.isEnabled = busy == false && setupNeeded == false
+pasteButton?.isEnabled = busy == false && setupNeeded == false
+copyResultButton?.isEnabled = busy == false && finishedOK
 loadButton.isEnabled = busy == false && setupNeeded == false
 setupButton?.isHidden = setupNeeded == false && settingUp == false
 setupButton?.isEnabled = settingUp == false
@@ -327,7 +334,7 @@ guideLabel.stringValue = "実行中です。中断する場合は「中断」を
 guideLabel.stringValue = "原文と訳文が同じ言語（\(sourceName)）です。設定メニューでどちらかを変更してください。"
 guideLabel.textColor = NSColor.systemOrange
 } else if pdfPath.isEmpty {
-mark(chooseButton, "論文PDFをこの画面へ落としてください（①で選んでも同じです）。")
+mark(chooseButton, "文書（PDF・テキスト）をこの画面へ落としてください（①で選ぶ、貼り付ける、でも同じです）。")
 } else {
 mark(runButton, "次は「③ 翻訳を開始」を押してください。モデルの読み込みも自動で行います。")
 }
@@ -371,8 +378,8 @@ self.guideLabel.stringValue = "翻訳モデルを読み込めませんでした�
 
 func setPDF(_ path: String) {
 guard process == nil, loadingPlamo == false, settingUp == false, setupNeeded == false else {
-appendLog("実行中（またはセットアップ未了）のため、新しいPDFは受け付けませんでした。終わってから落としてください: \(path)\n")
-guideLabel.stringValue = "実行中です。終わるまでお待ちください。次のPDFは、終わってから落としてください。"
+appendLog("実行中（またはセットアップ未了）のため、新しい文書は受け付けませんでした。終わってから落としてください: \(path)\n")
+guideLabel.stringValue = "実行中です。終わるまでお待ちください。次の文書は、終わってから落としてください。"
 return
 }
 finishedOK = false
@@ -386,12 +393,71 @@ updateGuide()
 
 @objc func choosePDF() {
 let panel = NSOpenPanel()
-panel.allowedContentTypes = [.pdf]
+panel.allowedContentTypes = [.pdf, .plainText]
 panel.allowsMultipleSelection = false
 panel.canChooseDirectories = false
 if panel.runModal() == NSApplication.ModalResponse.OK, let url = panel.url {
 setPDF(url.path)
 }
+}
+
+@objc func pasteText() {
+let alert = NSAlert()
+alert.messageText = "テキストを貼り付けてください"
+alert.informativeText = "貼り付けたテキストを翻訳します。言語・文体・訳語集は、③「翻訳を開始」を押す前に選んでください。"
+let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
+scroll.hasVerticalScroller = true
+let textView = NSTextView(frame: scroll.bounds)
+textView.isEditable = true
+textView.isSelectable = true
+textView.font = NSFont.systemFont(ofSize: 14)
+textView.autoresizingMask = [.width, .height]
+scroll.documentView = textView
+alert.accessoryView = scroll
+alert.addButton(withTitle: "このテキストを使う")
+alert.addButton(withTitle: "キャンセル")
+alert.window.initialFirstResponder = textView
+guard alert.runModal() == NSApplication.ModalResponse.alertFirstButtonReturn else { return }
+let text = textView.string
+guard text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines).isEmpty == false else {
+appendLog("テキストが空のため、受け付けませんでした。\n")
+return
+}
+let formatter = DateFormatter()
+formatter.dateFormat = "yyyyMMdd-HHmmss"
+let stem = "text-" + formatter.string(from: Date())
+let dir = home + "/pdf-translate/text-input"
+do {
+try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+let path = dir + "/" + stem + ".txt"
+try text.write(toFile: path, atomically: true, encoding: String.Encoding.utf8)
+setPDF(path)
+} catch {
+appendLog("テキストを保存できませんでした: \(error.localizedDescription)\n")
+}
+}
+
+@objc func copyResult() {
+guard pdfPath.isEmpty == false else { return }
+let folder = (pdfPath as NSString).deletingLastPathComponent
+let stem = ((pdfPath as NSString).lastPathComponent as NSString).deletingPathExtension
+let path = folder + "/" + stem + "_" + targetLang + ".md"
+guard let raw = try? String(contentsOfFile: path, encoding: String.Encoding.utf8) else {
+appendLog("訳文ファイルが見つかりません: \(path)\n")
+return
+}
+var lines: [String] = []
+for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
+let text = String(line)
+if lines.isEmpty && text.hasPrefix("# ") { continue }
+if text.hasPrefix("<!--") && text.hasSuffix("-->") { continue }
+lines.append(text)
+}
+let result = lines.joined(separator: "\n").trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+let pasteboard = NSPasteboard.general
+pasteboard.clearContents()
+pasteboard.setString(result, forType: NSPasteboard.PasteboardType.string)
+appendLog("訳文をコピーしました（\(result.count)文字）。\n")
 }
 
 @objc func refreshModelStatus() {
@@ -521,7 +587,7 @@ self?.process = nil
 self?.settingUp = false
 if finished.terminationStatus == 0 {
 self?.appendLog("\n■■■■ セットアップ完了 ■■■■\n")
-self?.appendLog("論文PDFを落として、③「翻訳を開始」を押してください。\n")
+self?.appendLog("文書（PDF・テキスト）を落とすか、テキストを貼り付けて、③「翻訳を開始」を押してください。\n")
 // セットアップが成功した事実を優先する（モデルの保存場所判定で
 // 完了後も「必要です」と出し続けないため）
 self?.setupNeeded = false
@@ -548,7 +614,7 @@ updateGuide()
 @objc func runPipeline() {
 guard process == nil else { return}
 guard pdfPath.isEmpty == false else {
-appendLog("先に論文PDFを指定してください。\n")
+appendLog("先に文書（PDF・テキスト）を指定してください。\n")
 return
 }
 var args = [pipelinePath, pdfPath]
@@ -610,7 +676,7 @@ self?.progressBar.doubleValue = 100
 self?.stageLabel.stringValue = "段階: 失敗（記録をご確認ください）"
 }
 if finished.terminationStatus == 0 {
-self?.appendLog("訳文・対訳・点検報告は、PDFと同じフォルダに出力されています。\n")
+self?.appendLog("訳文・対訳・点検報告は、入力と同じフォルダに出力されています。テキストの訳文は「訳文をコピー」でも写せます。\n")
 }
 self?.process = nil
 self?.stdinPipe = nil

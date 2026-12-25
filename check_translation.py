@@ -40,7 +40,8 @@ CHECK_VERSION = "2026-12-14-v1"
 # ------------------------------------------------------------------ parsing
 
 CHUNK_RE = re.compile(
-    r"^## chunk (\d+) \(p\.(\d+)-(\d+)\)\s*$", re.MULTILINE
+    # テキスト入力の対訳には頁表示がない（"## chunk 1" のみ）
+    r"^## chunk (\d+)(?: \(p\.(\d+)-(\d+)\))?\s*$", re.MULTILINE
 )
 
 
@@ -64,7 +65,7 @@ def parse_bilingual(path: Path) -> list[dict]:
         chunks.append(
             {
                 "index": int(m.group(1)),
-                "pages": [int(m.group(2)), int(m.group(3))],
+                "pages": [int(m.group(2) or 1), int(m.group(3) or 1)],
                 "source": source,
                 "translation": translation,
             }

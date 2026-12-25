@@ -11,9 +11,9 @@
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.0</string>
+	<string>0.4.0</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>
@@ -26,12 +26,13 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>PDF</string>
+			<string>文書（PDF・テキスト）</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.adobe.pdf</string>
+				<string>public.plain-text</string>
 			</array>
 		</dict>
 	</array>

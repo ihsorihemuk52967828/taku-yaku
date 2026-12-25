@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Translate an academic PDF with a local LLM (default: English to Japanese).
+"""Translate an academic document with a local LLM (default: English to Japanese).
+
+Input is a PDF, or a UTF-8 text file (.txt / .md). Text input skips
+extraction, OCR and figure embedding; chunking, glossary, cache and
+checking are shared with PDF input.
 
 Design choices (LM Studio assumed):
 - Standard library only, except PDF extraction.
@@ -28,6 +32,25 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROMPT_VERSION = "2026-12-14-v2"
+
+TEXT_SUFFIXES = {".txt", ".md", ".markdown"}
+
+
+def is_text_input(path: Path) -> bool:
+    return path.suffix.lower() in TEXT_SUFFIXES
+
+
+def read_text_input(path: Path) -> str:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise SystemExit(
+            f"テキストをUTF-8として読み取れませんでした: {path}\n"
+            "UTF-8で保存し直してから、もう一度お試しください。"
+        )
+    if not text.strip():
+        raise SystemExit(f"テキストが空です: {path}")
+    return text
 
 
 def external_env() -> dict:
@@ -993,10 +1016,12 @@ def main() -> int:
         except (AttributeError, ValueError):
             pass
     parser = argparse.ArgumentParser(
-        description="論文PDFをローカルLLMで翻訳する（既定: 英語→日本語）"
+        description="論文などの文書（PDF・テキスト）をローカルLLMで翻訳する"
+                    "（既定: 英語→日本語）"
     )
-    parser.add_argument("pdf", type=Path)
-    parser.add_argument("--out-dir", type=Path, help="既定: PDFと同じフォルダ")
+    parser.add_argument("input", type=Path,
+                        help="入力ファイル（PDF、またはUTF-8の.txt／.md）")
+    parser.add_argument("--out-dir", type=Path, help="既定: 入力と同じフォルダ")
     parser.add_argument(
         "--base-url", default="http://127.0.0.1:1234/v1",
         help="OpenAI互換エンドポイント（既定: LM Studio）",
@@ -1049,8 +1074,10 @@ def main() -> int:
     if args.source_lang == args.target_lang:
         raise SystemExit("原文の言語と訳文の言語が同じです。")
 
+    args.pdf = args.input  # 以下の処理は入力の種類によらず共通
+    text_input = is_text_input(args.pdf)
     if not args.pdf.is_file():
-        raise SystemExit(f"PDFが見つかりません: {args.pdf}")
+        raise SystemExit(f"入力ファイルが見つかりません: {args.pdf}")
     if not args.extract_only and not args.model:
         raise SystemExit("--model で読み込み中のモデル名を指定してください")
     if args.glossary and not args.glossary.is_file():
@@ -1073,13 +1100,20 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = args.pdf.stem
 
-    pages = extract_pages(args.pdf)
-    page_numbers = parse_pages(args.pages, len(pages))
-    avg_chars = sum(len(pages[p - 1]) for p in page_numbers) / len(page_numbers)
+    if text_input:
+        # テキストは1頁として扱い、抽出・OCR・図表埋め込みを通さない。
+        pages = [read_text_input(args.pdf)]
+        page_numbers = [1]
+        avg_chars = float(len(pages[0]))
+    else:
+        pages = extract_pages(args.pdf)
+        page_numbers = parse_pages(args.pages, len(pages))
+        avg_chars = (sum(len(pages[p - 1]) for p in page_numbers)
+                     / len(page_numbers))
     # OCR only the pages whose embedded text is nearly empty, so a
     # mixed PDF keeps its text layer where it has one.
     low_pages = [p for p in page_numbers if len(pages[p - 1].strip()) < 100]
-    if low_pages and not args.no_ocr:
+    if low_pages and not args.no_ocr and not text_input:
         print(
             f"文字の少ない頁が{len(low_pages)}頁あります"
             f"（{', '.join(str(p) for p in low_pages)}）。"
@@ -1091,7 +1125,7 @@ def main() -> int:
             pages = merge_ocr_pages(pages, low_pages, ocr)
             avg_chars = (sum(len(pages[p - 1]) for p in page_numbers)
                          / len(page_numbers))
-    if avg_chars < 100:
+    if avg_chars < 100 and not text_input:
         raise SystemExit(
             f"1ページ平均{avg_chars:.0f}文字しか抽出できませんでした。"
             "画像PDFの可能性があり、OCRが先に必要です。"
@@ -1112,7 +1146,7 @@ def main() -> int:
 
     figure_items: list[FigureItem] = []
     items_by_chunk: dict[int, list[FigureItem]] = {}
-    if not args.no_figures:
+    if not args.no_figures and not text_input:
         figure_items = detect_figure_items(args.pdf, page_numbers)
         if figure_items:
             render_figure_items(args.pdf, figure_items, out_dir, stem)
@@ -1137,7 +1171,7 @@ def main() -> int:
 
     source_path = out_dir / f"{stem}_source.md"
     with source_path.open("w", encoding="utf-8") as fh:
-        fh.write(f"# {stem}（抽出原文）\n\n")
+        fh.write(f"# {stem}（{'原文' if text_input else '抽出原文'}）\n\n")
         for chunk in chunks:
             fh.write(
                 f"<!-- chunk {chunk.index} / p.{chunk.page_start}"
@@ -1145,9 +1179,14 @@ def main() -> int:
                 + embeds(chunk.index)
             )
     total_chars = sum(len(c.text) for c in chunks)
-    print(f"抽出: {len(page_numbers)}ページ、{len(chunks)}チャンク、"
-          f"{'英文' if args.source_lang == 'en' else '原文'}"
-          f"{total_chars:,}文字 -> {source_path}")
+    if text_input:
+        print(f"入力: テキスト、{len(chunks)}チャンク、"
+              f"{'英文' if args.source_lang == 'en' else '原文'}"
+              f"{total_chars:,}文字 -> {source_path}")
+    else:
+        print(f"抽出: {len(page_numbers)}ページ、{len(chunks)}チャンク、"
+              f"{'英文' if args.source_lang == 'en' else '原文'}"
+              f"{total_chars:,}文字 -> {source_path}")
     if args.extract_only:
         print("抽出のみで終了します。原文の読み順と欠落をご確認ください。")
         return 0
@@ -1236,7 +1275,7 @@ def main() -> int:
         fh.write(f"<!-- model: {args.model} / prompt: {PROMPT_VERSION} -->\n\n")
         last_page = None
         for chunk in chunks:
-            if chunk.page_start != last_page:
+            if not text_input and chunk.page_start != last_page:
                 fh.write(f"<!-- p.{chunk.page_start} -->\n\n")
                 last_page = chunk.page_start
             fh.write(results[chunk.index]["translation"].strip() + "\n\n")
@@ -1247,8 +1286,11 @@ def main() -> int:
         with bilingual_path.open("w", encoding="utf-8") as fh:
             fh.write(f"# {stem}（対訳）\n\n")
             for chunk in chunks:
-                fh.write(f"## chunk {chunk.index} "
-                         f"(p.{chunk.page_start}-{chunk.page_end})\n\n")
+                if text_input:
+                    fh.write(f"## chunk {chunk.index}\n\n")
+                else:
+                    fh.write(f"## chunk {chunk.index} "
+                             f"(p.{chunk.page_start}-{chunk.page_end})\n\n")
                 fh.write("### 原文\n\n" + chunk.text + "\n\n")
                 fh.write("### 訳文\n\n"
                          + results[chunk.index]["translation"].strip() + "\n\n")
@@ -1279,8 +1321,12 @@ def main() -> int:
                          + "；".join(results[chunk.index]["warnings"]) + "\n")
         else:
             fh.write("なし\n")
-        fh.write("\n## 注意\n\n表・数式・図のキャプションは抽出時点で崩れている"
-                 "場合があります。対訳ファイルと原PDFでご確認ください。\n")
+        if text_input:
+            fh.write("\n## 注意\n\n段落の区切りは空行で判定しています。"
+                     "対訳ファイルと原文でご確認ください。\n")
+        else:
+            fh.write("\n## 注意\n\n表・数式・図のキャプションは抽出時点で崩れている"
+                     "場合があります。対訳ファイルと原PDFでご確認ください。\n")
 
     print(f"完了: {ja_path}")
     print(f"報告: {report_path}（警告{len(warned)}件）")
