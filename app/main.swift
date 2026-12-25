@@ -66,6 +66,9 @@ var guideLabel: NSTextField!
 var chooseButton: NSButton!
 var pasteButton: NSButton!
 var copyResultButton: NSButton!
+var outputField: NSTextField!
+var outputBase: String = UserDefaults.standard.string(forKey: "outputBase") ?? ""
+var currentOutputDir: String = ""
 var loadButton: NSButton!
 var plamoLoaded = false
 var judgeLoaded = false
@@ -260,7 +263,14 @@ openButton.isEnabled = false
 _ = button("モデルを取り外す", NSRect(x: 260, y: 438, width: 170, height: 32), #selector(unloadModels))
 copyResultButton = button("訳文をコピー", NSRect(x: 440, y: 438, width: 170, height: 32), #selector(copyResult))
 copyResultButton.isEnabled = false
-_ = label("判定・言語（設定メニュー）・訳語集・文体は、③「翻訳を開始」を押す前に選んでください。", NSRect(x: 20, y: 402, width: 740, height: 22))
+_ = button("出力先を選ぶ", NSRect(x: 20, y: 398, width: 140, height: 32), #selector(chooseOutputBase))
+outputField = NSTextField(frame: NSRect(x: 170, y: 402, width: 420, height: 24))
+outputField.isEditable = false
+outputField.placeholderString = "未指定（入力と同じフォルダへ出力）"
+outputField.stringValue = outputBase
+drop.addSubview(outputField)
+_ = button("既定に戻す", NSRect(x: 600, y: 398, width: 160, height: 32), #selector(clearOutputBase))
+_ = label("判定・言語（設定メニュー）・訳語集・文体・出力先は、③「翻訳を開始」を押す前に選んでください。", NSRect(x: 20, y: 368, width: 740, height: 22))
 
 _ = button("記録をすべてコピー", NSRect(x: 590, y: 336, width: 170, height: 28), #selector(copyLog))
 let scroll = NSScrollView(frame: NSRect(x: 20, y: 20, width: 740, height: 312))
@@ -446,11 +456,41 @@ appendLog("テキストを保存できませんでした: \(error.localizedDescr
 }
 }
 
+func outputDirPath() -> String {
+if currentOutputDir.isEmpty == false { return currentOutputDir }
+let stem = ((pdfPath as NSString).lastPathComponent as NSString).deletingPathExtension
+if outputBase.isEmpty == false { return outputBase + "/" + stem }
+return (pdfPath as NSString).deletingLastPathComponent
+}
+
+@objc func chooseOutputBase() {
+let panel = NSOpenPanel()
+panel.canChooseDirectories = true
+panel.canChooseFiles = false
+panel.allowsMultipleSelection = false
+panel.canCreateDirectories = true
+panel.prompt = "出力先にする"
+if panel.runModal() == NSApplication.ModalResponse.OK, let url = panel.url {
+outputBase = url.path
+UserDefaults.standard.set(outputBase, forKey: "outputBase")
+outputField.stringValue = outputBase
+currentOutputDir = ""
+appendLog("出力先: \(outputBase)（この下の入力名ごとのフォルダへ保存します）\n")
+}
+}
+
+@objc func clearOutputBase() {
+outputBase = ""
+UserDefaults.standard.removeObject(forKey: "outputBase")
+outputField.stringValue = ""
+currentOutputDir = ""
+appendLog("出力先を既定（入力と同じフォルダ）に戻しました。\n")
+}
+
 @objc func copyResult() {
 guard pdfPath.isEmpty == false else { return }
-let folder = (pdfPath as NSString).deletingLastPathComponent
 let stem = ((pdfPath as NSString).lastPathComponent as NSString).deletingPathExtension
-let path = folder + "/" + stem + "_" + targetLang + ".md"
+let path = outputDirPath() + "/" + stem + "_" + targetLang + ".md"
 guard let raw = try? String(contentsOfFile: path, encoding: String.Encoding.utf8) else {
 appendLog("訳文ファイルが見つかりません: \(path)\n")
 return
@@ -638,6 +678,20 @@ appendLog("訳語集 \(glossaryPath) がないため、訳語集なしで実行�
 }
 }
 if stylePopup.indexOfSelectedItem == 1 { args += ["--style", "desumasu"]}
+currentOutputDir = ""
+if outputBase.isEmpty == false {
+let stem = ((pdfPath as NSString).lastPathComponent as NSString).deletingPathExtension
+currentOutputDir = outputBase + "/" + stem
+do {
+try FileManager.default.createDirectory(atPath: currentOutputDir, withIntermediateDirectories: true)
+args += ["--out-dir", currentOutputDir]
+appendLog("出力フォルダ: \(currentOutputDir)\n")
+} catch {
+appendLog("出力先を作成できませんでした: \(currentOutputDir)（\(error.localizedDescription)）\n")
+currentOutputDir = ""
+return
+}
+}
 
 finishedOK = false
 judgeFailed = false
@@ -717,8 +771,7 @@ appendLog("（続行を送りました）\n")
 
 @objc func openOutputFolder() {
 guard pdfPath.isEmpty == false else { return}
-let folder = (pdfPath as NSString).deletingLastPathComponent
-NSWorkspace.shared.open(URL(fileURLWithPath: folder))
+NSWorkspace.shared.open(URL(fileURLWithPath: outputDirPath()))
 }
 
 

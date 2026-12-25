@@ -54,6 +54,7 @@ DEFAULT_SETTINGS = {
     "glossary": False,
     "translate_model": MODEL,
     "judge_model": "openai/gpt-oss-20b",
+    "output_base": "",  # 空なら作業フォルダ下 output/
 }
 IS_WINDOWS = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
@@ -240,7 +241,30 @@ class Job:
             pass
         return settings
 
+    def output_base(self) -> Path | None:
+        raw = str(self.settings.get("output_base") or "").strip()
+        if not raw:
+            return None
+        return Path(raw).expanduser()
+
+    def output_dir_for(self, stem: str) -> Path:
+        base = self.output_base()
+        if base is not None:
+            return base / stem
+        return self.root / "output" / stem
+
     def save_settings(self, update: dict) -> dict:
+        if "output_base" in update:
+            raw = str(update.get("output_base") or "").strip()
+            if raw:
+                try:
+                    Path(raw).expanduser().mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    self.log(f"出力先を作成できませんでした: {raw}（{exc}）")
+                    update = {k: v for k, v in update.items()
+                              if k != "output_base"}
+                else:
+                    update = dict(update, output_base=raw)
         with self.lock:
             for key in DEFAULT_SETTINGS:
                 if key in update:
@@ -615,7 +639,7 @@ class Job:
             return False, "ファイルが空です。"
         stem = Path(name).stem or "document"
         input_dir = self.root / "input" / stem
-        output_dir = self.root / "output" / stem
+        output_dir = self.output_dir_for(stem)
         input_dir.mkdir(parents=True, exist_ok=True)
         output_dir.mkdir(parents=True, exist_ok=True)
         input_path = input_dir / name
@@ -645,7 +669,7 @@ class Job:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         stem = f"text-{stamp}"
         input_dir = self.root / "input" / stem
-        output_dir = self.root / "output" / stem
+        output_dir = self.output_dir_for(stem)
         input_dir.mkdir(parents=True, exist_ok=True)
         output_dir.mkdir(parents=True, exist_ok=True)
         input_path = input_dir / f"{stem}.txt"
@@ -672,7 +696,11 @@ class Job:
             if not ok:
                 return False, error
         with self.lock:
-            pdf_path, output_dir = self.pdf_path, self.output_dir
+            pdf_path = self.pdf_path
+            output_dir = (self.output_dir_for(pdf_path.stem)
+                          if pdf_path is not None else self.output_dir)
+            if output_dir is not None:
+                self.output_dir = output_dir
             settings = dict(self.settings)
             input_kind = self.input_kind
         if mode == "text" and input_kind != "text":
@@ -866,6 +894,12 @@ HTML = """<!DOCTYPE html>
       <label>翻訳モデル <input type="text" id="translateModel" size="26"></label>
       <label>判定モデル <input type="text" id="judgeModel" size="26"></label>
     </div>
+    <div class="row">
+      <label>出力先フォルダ <input type="text" id="outputBase" size="52"
+        placeholder="空欄なら作業フォルダの中の output"></label>
+    </div>
+    <div class="small">出力先はフォルダの場所を貼り付けてください（例: C:/Users/名前/Documents/宅訳出力、/home/名前/宅訳出力）。
+      訳文などは、その下の入力名ごとのフォルダへ保存します。空欄に戻すと既定の場所になります。</div>
     <div class="small" id="glossaryInfo"></div>
     <div class="small">② モデルの読み込みは自動です。押すボタンはありません。</div>
     <div class="row">
@@ -927,11 +961,12 @@ function currentSettings() {
     judge: $("judge").checked,
     translate_model: $("translateModel").value.trim(),
     judge_model: $("judgeModel").value.trim(),
+    output_base: $("outputBase").value.trim(),
   };
 }
 async function saveSettings() { await api("/api/settings", currentSettings()); refresh(); }
 for (const id of ["sourceLang","targetLang","style","glossary","judge",
-                  "translateModel","judgeModel"]) {
+                  "translateModel","judgeModel","outputBase"]) {
   $(id).addEventListener("change", saveSettings);
 }
 function setMode(next) {
@@ -1023,6 +1058,7 @@ async function refresh() {
     $("judge").checked = !!s.settings.judge;
     $("translateModel").value = s.settings.translate_model;
     $("judgeModel").value = s.settings.judge_model;
+    $("outputBase").value = s.settings.output_base || "";
     settingsLoaded = true;
   }
   const busy = s.status === "setup" || s.status === "running";

@@ -199,6 +199,19 @@ class TextInputTest(unittest.TestCase):
             self.assertEqual(chunks[0]["pages"], [1, 1])
             self.assertEqual(chunks[0]["translation"], "こんにちは。")
 
+    def test_output_base_setting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp) / "work")
+            base = Path(tmp) / "out"
+            job.save_settings({"output_base": str(base)})
+            ok, _ = job.accept_text("Hello.")
+            self.assertTrue(ok)
+            self.assertEqual(job.output_dir.parent, base)
+            self.assertTrue(base.is_dir())
+            job.save_settings({"output_base": ""})
+            self.assertEqual(job.output_dir_for("note"),
+                             Path(tmp) / "work" / "output" / "note")
+
 
 class PipelinePlatformTest(unittest.TestCase):
     def test_script_cmd_not_frozen(self):

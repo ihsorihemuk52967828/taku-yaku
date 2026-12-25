@@ -84,7 +84,7 @@ Python環境、LM Studio（画面なし版 llmster）、翻訳モデル（約5.3
 
 出力先は入力と同じフォルダではなく、作業フォルダ
 （Windowsは `%LOCALAPPDATA%\TakuYaku`、Linuxは `~/.local/share/TakuYaku`）
-の下の `output/<入力名>/` です。完了画面の「④ 出力フォルダを開く」で開けます。テキストの訳文は画面にも表示され、「訳文をコピー」で写せます。
+の下の `output/<入力名>/` です。画面の「出力先フォルダ」に場所を貼り付けると、その下の入力名ごとのフォルダへ保存し、次回も覚えます。完了画面の「④ 出力フォルダを開く」で開けます。テキストの訳文は画面にも表示され、「訳文をコピー」で写せます。
 訳語集は作業フォルダの `glossary.tsv` を使います（初回セットアップで見本を置きます）。
 
 Windowsでは、セットアップの途中でllmsterの黒いウインドウ
@@ -145,7 +145,7 @@ cd ~/pdf-translate
 ~/venvs/pdf-translate/bin/python check_translation.py paper_bilingual.md
 ```
 
-## 出力（コマンドラインではPDFと同じフォルダ、または `--out-dir`。Windows／Linux版の画面では作業フォルダの下の `output/<PDF名>/`）
+## 出力（コマンドラインでは入力と同じフォルダ、または `--out-dir`。macOS版は「出力先を選ぶ」で指定でき、未指定なら入力と同じフォルダ。Windows／Linux版の画面では作業フォルダの下の `output/<入力名>/`、または画面で指定したフォルダの下の入力名ごとのフォルダ）
 
 - `<名前>_source.md` … 抽出原文（チャンク番号とページ付き）
 - `<名前>_<訳文言語>.md` … 訳文（既定は `<名前>_ja.md`）
