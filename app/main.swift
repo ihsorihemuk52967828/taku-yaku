@@ -107,7 +107,12 @@ let editItem = NSMenuItem()
 mainMenu.addItem(editItem)
 let editMenu = NSMenu(title: "編集")
 editItem.submenu = editMenu
+editMenu.addItem(NSMenuItem(title: "取り消す", action: Selector(("undo:")), keyEquivalent: "z"))
+editMenu.addItem(NSMenuItem(title: "やり直す", action: Selector(("redo:")), keyEquivalent: "Z"))
+editMenu.addItem(NSMenuItem.separator())
+editMenu.addItem(NSMenuItem(title: "カット", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
 editMenu.addItem(NSMenuItem(title: "コピー", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+editMenu.addItem(NSMenuItem(title: "ペースト", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
 editMenu.addItem(NSMenuItem(title: "すべてを選択", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
 editMenu.addItem(NSMenuItem.separator())
 editMenu.addItem(NSMenuItem(title: "記録をすべてコピー", action: #selector(copyLog), keyEquivalent: ""))
@@ -404,7 +409,7 @@ setPDF(url.path)
 @objc func pasteText() {
 let alert = NSAlert()
 alert.messageText = "テキストを貼り付けてください"
-alert.informativeText = "貼り付けたテキストを翻訳します。言語・文体・訳語集は、③「翻訳を開始」を押す前に選んでください。"
+alert.informativeText = "貼り付けたテキストを翻訳します（200万文字まで）。言語・文体・訳語集は、③「翻訳を開始」を押す前に選んでください。"
 let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
 scroll.hasVerticalScroller = true
 let textView = NSTextView(frame: scroll.bounds)
@@ -421,6 +426,10 @@ guard alert.runModal() == NSApplication.ModalResponse.alertFirstButtonReturn els
 let text = textView.string
 guard text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines).isEmpty == false else {
 appendLog("テキストが空のため、受け付けませんでした。\n")
+return
+}
+guard text.count <= 2000000 else {
+appendLog("テキストが長すぎます（200万文字まで）。ファイルで指定してください。\n")
 return
 }
 let formatter = DateFormatter()
