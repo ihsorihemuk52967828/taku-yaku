@@ -245,35 +245,36 @@ statusLabel = label("モデル: 確認中…", NSRect(x: 220, y: 554, width: 420
 statusLabel.lineBreakMode = NSLineBreakMode.byTruncatingTail
 _ = button("状態を更新", NSRect(x: 645, y: 550, width: 115, height: 28), #selector(refreshModelStatus))
 
-runButton = button("③ 翻訳を開始", NSRect(x: 20, y: 500, width: 190, height: 32), #selector(startPressed))
-stopButton = button("中断", NSRect(x: 220, y: 500, width: 90, height: 32), #selector(stopPipeline))
+_ = button("出力先を選ぶ", NSRect(x: 20, y: 500, width: 140, height: 32), #selector(chooseOutputBase))
+outputField = NSTextField(frame: NSRect(x: 170, y: 504, width: 420, height: 24))
+outputField.isEditable = false
+outputField.placeholderString = "未指定（入力と同じフォルダへ出力）"
+outputField.stringValue = outputBase
+drop.addSubview(outputField)
+_ = button("既定に戻す", NSRect(x: 600, y: 500, width: 160, height: 32), #selector(clearOutputBase))
+
+runButton = button("③ 翻訳を開始", NSRect(x: 20, y: 452, width: 190, height: 32), #selector(startPressed))
+stopButton = button("中断", NSRect(x: 220, y: 452, width: 90, height: 32), #selector(stopPipeline))
 stopButton.isEnabled = false
 runButton.isEnabled = false
-stageLabel = label("段階: 待機中", NSRect(x: 320, y: 506, width: 540, height: 24))
+stageLabel = label("段階: 待機中", NSRect(x: 320, y: 458, width: 540, height: 24))
 stageLabel.font = NSFont.boldSystemFont(ofSize: 15)
-progressBar = NSProgressIndicator(frame: NSRect(x: 320, y: 486, width: 440, height: 14))
+progressBar = NSProgressIndicator(frame: NSRect(x: 320, y: 438, width: 440, height: 14))
 progressBar.isIndeterminate = false
 progressBar.minValue = 0
 progressBar.maxValue = 100
 progressBar.doubleValue = 0
 drop.addSubview(progressBar)
 
-openButton = button("④ 出力フォルダを開く", NSRect(x: 20, y: 438, width: 230, height: 32), #selector(openOutputFolder))
+openButton = button("④ 出力フォルダを開く", NSRect(x: 20, y: 390, width: 230, height: 32), #selector(openOutputFolder))
 openButton.isEnabled = false
-_ = button("モデルを取り外す", NSRect(x: 260, y: 438, width: 170, height: 32), #selector(unloadModels))
-copyResultButton = button("訳文をコピー", NSRect(x: 440, y: 438, width: 170, height: 32), #selector(copyResult))
+_ = button("モデルを取り外す", NSRect(x: 260, y: 390, width: 170, height: 32), #selector(unloadModels))
+copyResultButton = button("訳文をコピー", NSRect(x: 440, y: 390, width: 170, height: 32), #selector(copyResult))
 copyResultButton.isEnabled = false
-_ = button("出力先を選ぶ", NSRect(x: 20, y: 398, width: 140, height: 32), #selector(chooseOutputBase))
-outputField = NSTextField(frame: NSRect(x: 170, y: 402, width: 420, height: 24))
-outputField.isEditable = false
-outputField.placeholderString = "未指定（入力と同じフォルダへ出力）"
-outputField.stringValue = outputBase
-drop.addSubview(outputField)
-_ = button("既定に戻す", NSRect(x: 600, y: 398, width: 160, height: 32), #selector(clearOutputBase))
-_ = label("判定・言語（設定メニュー）・訳語集・文体・出力先は、③「翻訳を開始」を押す前に選んでください。", NSRect(x: 20, y: 368, width: 740, height: 22))
+_ = label("判定・言語（設定メニュー）・訳語集・文体・出力先は、③「翻訳を開始」を押す前に選んでください。", NSRect(x: 20, y: 354, width: 740, height: 22))
 
-_ = button("記録をすべてコピー", NSRect(x: 590, y: 336, width: 170, height: 28), #selector(copyLog))
-let scroll = NSScrollView(frame: NSRect(x: 20, y: 20, width: 740, height: 312))
+_ = button("記録をすべてコピー", NSRect(x: 590, y: 318, width: 170, height: 28), #selector(copyLog))
+let scroll = NSScrollView(frame: NSRect(x: 20, y: 20, width: 740, height: 292))
 scroll.hasVerticalScroller = true
 scroll.autoresizingMask = [.width, .height]
 logView = NSTextView(frame: scroll.bounds)
