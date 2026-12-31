@@ -6,6 +6,12 @@
 	<string>宅訳</string>
 	<key>CFBundleDisplayName</key>
 	<string>宅訳</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ja</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>ja</string>
+	</array>
 	<key>CFBundleIdentifier</key>
 	<string>local.taku-yaku</string>
 	<key>CFBundleIconFile</key>
@@ -13,7 +19,7 @@
 	<key>CFBundleVersion</key>
 	<string>6</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.4.0</string>
+	<string>0.4.1</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>

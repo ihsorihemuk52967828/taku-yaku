@@ -87,11 +87,106 @@ var process: Process?
 var stdinPipe: Pipe?
 var pdfPath: String = ""
 
+var updateCheckMenuItem: NSMenuItem!
 let home = FileManager.default.homeDirectoryForCurrentUser.path
 var pythonPath: String { home + "/venvs/pdf-translate/bin/python"}
 var pipelinePath: String { home + "/pdf-translate/pipeline.py"}
 var glossaryPath: String { home + "/pdf-translate/glossary.tsv"}
 
+
+// MARK: - 更新チェック
+// GitHub Releases の最新版を問い合わせ、新しい版があるときだけ知らせる。
+// 自動では置き換えない。送るのは版の問い合わせだけで、文書は送らない。
+var appVersion: String {
+Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+}
+var updateCheckEnabled: Bool {
+UserDefaults.standard.object(forKey: "checkUpdatesAtLaunch") as? Bool ?? true
+}
+func versionParts(_ version: String) -> [Int] {
+version.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+.split(separator: ".")
+.map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+}
+func isNewerVersion(_ candidate: String, than current: String) -> Bool {
+let a = versionParts(candidate), b = versionParts(current)
+for i in 0..<max(a.count, b.count) {
+let x = i < a.count ? a[i] : 0
+let y = i < b.count ? b[i] : 0
+if x != y { return x > y }
+}
+return false
+}
+@objc func toggleUpdateCheck() {
+let enabled = !updateCheckEnabled
+UserDefaults.standard.set(enabled, forKey: "checkUpdatesAtLaunch")
+updateCheckMenuItem.state = enabled ? .on : .off
+}
+@objc func checkForUpdatesMenu() {
+checkForUpdates(manual: true)
+}
+func checkForUpdates(manual: Bool) {
+let api = URL(string: "https://api.github.com/repos/ihsorihemuk52967828/taku-yaku/releases/latest")!
+var request = URLRequest(url: api)
+request.timeoutInterval = 10
+request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+request.setValue("TakuYaku/\(appVersion)", forHTTPHeaderField: "User-Agent")
+URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+var latest: String? = nil
+var page = URL(string: "https://github.com/ihsorihemuk52967828/taku-yaku/releases")!
+if let data = data,
+(response as? HTTPURLResponse)?.statusCode == 200,
+let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+let tag = object["tag_name"] as? String {
+latest = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+if let urlText = object["html_url"] as? String, let url = URL(string: urlText) {
+page = url
+}
+}
+DispatchQueue.main.async {
+guard let self = self else { return }
+guard let latest = latest else {
+if manual {
+self.showUpdateMessage("新しい版を確認できませんでした",
+"インターネットに接続できないか、配布ページに届きませんでした。作業はそのまま続けられます。")
+}
+return
+}
+if self.isNewerVersion(latest, than: self.appVersion) {
+let skipped = UserDefaults.standard.string(forKey: "skippedUpdateVersion")
+if manual || skipped != latest {
+self.showUpdateAvailable(latest: latest, page: page)
+}
+} else if manual {
+self.showUpdateMessage("新しい版はありません",
+"現在の版（\(self.appVersion)）が最新です。")
+}
+}
+}.resume()
+}
+func showUpdateAvailable(latest: String, page: URL) {
+let alert = NSAlert()
+alert.messageText = "宅訳の新しい版 \(latest) があります"
+alert.informativeText = "現在の版は \(appVersion) です。配布ページから新しい版をダウンロードして、Applicationsフォルダの「宅訳.app」と置き換えてください。自動では置き換えません。"
+alert.addButton(withTitle: "配布ページを開く")
+alert.addButton(withTitle: "あとで")
+alert.addButton(withTitle: "この版は知らせない")
+switch alert.runModal() {
+case .alertFirstButtonReturn:
+NSWorkspace.shared.open(page)
+case .alertThirdButtonReturn:
+UserDefaults.standard.set(latest, forKey: "skippedUpdateVersion")
+default:
+break
+}
+}
+func showUpdateMessage(_ message: String, _ informative: String) {
+let alert = NSAlert()
+alert.messageText = message
+alert.informativeText = informative
+alert.addButton(withTitle: "OK")
+alert.runModal()
+}
 
 func buildMenu() {
 let mainMenu = NSMenu()
@@ -128,6 +223,11 @@ judgeMenuItem = NSMenuItem(title: "LLM判定を行う", action: #selector(toggle
 judgeMenuItem.state = judgeEnabled ? NSControl.StateValue.on : NSControl.StateValue.off
 settingsMenu.addItem(judgeMenuItem)
 settingsMenu.addItem(NSMenuItem(title: "初回セットアップを再実行", action: #selector(runSetup), keyEquivalent: ""))
+settingsMenu.addItem(NSMenuItem.separator())
+updateCheckMenuItem = NSMenuItem(title: "起動時に新しい版を確認する", action: #selector(toggleUpdateCheck), keyEquivalent: "")
+updateCheckMenuItem.state = updateCheckEnabled ? .on : .off
+settingsMenu.addItem(updateCheckMenuItem)
+settingsMenu.addItem(NSMenuItem(title: "新しい版を確認…", action: #selector(checkForUpdatesMenu), keyEquivalent: ""))
 settingsMenu.addItem(NSMenuItem.separator())
 let tmItem = NSMenuItem(title: "翻訳モデル", action: nil, keyEquivalent: "")
 translateModelItem = tmItem
@@ -173,6 +273,11 @@ appendLog("初回セットアップが必要です。右上の「セットアッ
 appendLog("文書（PDF・テキスト）を落とすか①で選ぶか、テキストを貼り付けて、③「翻訳を開始」を押してください。モデルの読み込みは自動です（②は予備です）。\n")
 }
 appendLog("LLM判定まで行う場合も、モデル切り替えは自動です。ターミナル操作は不要です。\n")
+if updateCheckEnabled {
+DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+self?.checkForUpdates(manual: false)
+}
+}
 }
 
 func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

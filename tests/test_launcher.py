@@ -15,7 +15,7 @@ import translate_pdf  # noqa: E402
 
 class LauncherTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(launcher.VERSION, "0.4.0")
+        self.assertEqual(launcher.VERSION, "0.4.1")
 
     def test_data_dir_override(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,6 +110,28 @@ class LauncherTest(unittest.TestCase):
             env = launcher.child_env()
         self.assertEqual(env["LD_LIBRARY_PATH"], "/usr/lib")
         self.assertNotIn("LD_LIBRARY_PATH_ORIG", env)
+
+    def test_update_check(self):
+        self.assertTrue(launcher.is_newer_version("0.4.1", "0.4.0"))
+        self.assertTrue(launcher.is_newer_version("v0.5.0", "0.4.9"))
+        self.assertFalse(launcher.is_newer_version("0.4.0", "0.4.0"))
+        with tempfile.TemporaryDirectory() as tmp:
+            job = launcher.Job(Path(tmp))
+            with mock.patch.object(
+                    launcher, "fetch_latest_release",
+                    return_value=("99.0.0", "https://example.invalid/")):
+                status = job.update_action("check")
+            self.assertTrue(status["update_available"])
+            job.update_action("skip", "99.0.0")
+            self.assertFalse(job.update_status()["update_available"])
+            self.assertTrue(job.update_status(manual=True)["update_available"])
+            job.update_action("disable")
+            self.assertFalse(job.update_status()["enabled"])
+            again = launcher.Job(Path(tmp))
+            self.assertFalse(again.settings["check_updates"])
+            self.assertEqual(again.settings["skipped_update_version"], "99.0.0")
+            # snapshot が固まらないこと（更新状態を含む）
+            self.assertIn("update", job.snapshot())
 
     def test_html_has_next_actions(self):
         for text in ("セットアップを開始", "③ 翻訳を開始", "中断",

@@ -38,7 +38,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 MODEL = "plamo-3-translate-8b"
 MODEL_SPEC = "https://huggingface.co/pfnet/plamo-3-translate-8b-GGUF@Q4_K_M"
 BASE_URL = "http://127.0.0.1:1234/v1"
@@ -55,7 +55,12 @@ DEFAULT_SETTINGS = {
     "translate_model": MODEL,
     "judge_model": "openai/gpt-oss-20b",
     "output_base": "",  # 空なら作業フォルダ下 output/
+    "check_updates": True,       # 起動時に新しい版を確認する
+    "skipped_update_version": "",  # 知らせない版
 }
+RELEASES_API = ("https://api.github.com/repos/"
+                "ihsorihemuk52967828/taku-yaku/releases/latest")
+RELEASES_PAGE = "https://github.com/ihsorihemuk52967828/taku-yaku/releases"
 IS_WINDOWS = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
 
@@ -208,12 +213,57 @@ def https_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+def _version_parts(version: str) -> list[int]:
+    result = []
+    for piece in str(version).strip().lstrip("vV").split("."):
+        digits = ""
+        for ch in piece:
+            if not ch.isdigit():
+                break
+            digits += ch
+        result.append(int(digits) if digits else 0)
+    return result
+
+
+def is_newer_version(candidate: str, current: str) -> bool:
+    a, b = _version_parts(candidate), _version_parts(current)
+    for i in range(max(len(a), len(b))):
+        x = a[i] if i < len(a) else 0
+        y = b[i] if i < len(b) else 0
+        if x != y:
+            return x > y
+    return False
+
+
+def fetch_latest_release(timeout: float = 10) -> tuple[str, str] | None:
+    """GitHub Releases の最新版 (版, 配布ページURL)。失敗したら None。
+
+    送るのは版の問い合わせだけで、文書は送らない。
+    """
+    request = urllib.request.Request(RELEASES_API, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"TakuYaku/{VERSION}",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=timeout,
+                                    context=https_context()) as response:
+            if response.status != 200:
+                return None
+            data = json.loads(response.read())
+    except Exception:
+        return None
+    tag = data.get("tag_name")
+    if not tag:
+        return None
+    return tag.lstrip("vV"), data.get("html_url") or RELEASES_PAGE
+
+
 class Job:
     """セットアップ／翻訳の実行状態。画面はこれを定期的に読む。"""
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.status = "idle"  # idle/setup/running/done/failed/cancelled/partial
         self.stage = ""
         self.log_lines: list[str] = []
@@ -226,6 +276,8 @@ class Job:
         self.proc: subprocess.Popen | None = None
         self.cancel_requested = False
         self.settings = self._load_settings()
+        self.update_latest: tuple[str, str] | None = None
+        self.update_checked = False
 
     # -- 設定 ---------------------------------------------------------
     def _settings_path(self) -> Path:
@@ -287,6 +339,51 @@ class Job:
         with self.lock:
             self.stage = stage
 
+    # -- 新しい版の確認 -------------------------------------------------
+    def start_update_check(self) -> None:
+        if os.environ.get("TAKU_YAKU_UPDATE_CHECK") == "0" \
+                or not self.settings.get("check_updates", True):
+            with self.lock:
+                self.update_checked = True
+            return
+        threading.Thread(target=self._run_update_check, daemon=True).start()
+
+    def _run_update_check(self) -> None:
+        result = fetch_latest_release()
+        with self.lock:
+            self.update_latest = result
+            self.update_checked = True
+
+    def update_status(self, manual: bool = False) -> dict:
+        with self.lock:
+            latest, checked = self.update_latest, self.update_checked
+            settings = dict(self.settings)
+        status = {
+            "current": VERSION,
+            "checked": checked,
+            "enabled": settings.get("check_updates", True) is not False,
+            "latest": latest[0] if latest else None,
+            "update_available": False,
+            "url": None,
+        }
+        if latest and is_newer_version(latest[0], VERSION) and (
+                manual or settings.get("skipped_update_version") != latest[0]):
+            status["update_available"] = True
+            status["url"] = latest[1]
+        return status
+
+    def update_action(self, action: str, version: str = "") -> dict:
+        if action == "check":
+            self._run_update_check()
+            return self.update_status(manual=True)
+        if action == "skip" and version:
+            self.save_settings({"skipped_update_version": version})
+        elif action == "disable":
+            self.save_settings({"check_updates": False})
+        elif action == "enable":
+            self.save_settings({"check_updates": True})
+        return self.update_status()
+
     def snapshot(self) -> dict:
         lms = find_lms()
         marker = (self.root / ".setup-done").is_file()
@@ -307,6 +404,7 @@ class Job:
                 "data_dir": str(self.root),
                 "glossary_path": str(self.root / "glossary.tsv"),
                 "settings": dict(self.settings),
+                "update": self.update_status(),
                 "setup_needed": not (lms and downloaded),
                 "lms_found": bool(lms),
                 "model_downloaded": downloaded,
@@ -844,8 +942,10 @@ HTML = """<!DOCTYPE html>
 </head>
 <body>
 <main>
-  <header><h1>宅訳</h1><span class="version" id="version"></span></header>
+  <header><h1>宅訳</h1><span class="version" id="version"></span>
+    <button id="checkUpdate" style="font-size:13px;padding:4px 10px">新しい版を確認</button></header>
   <div class="small">論文・レポートなどの文書（PDF・テキスト）を、このパソコン上のローカルLLMで翻訳します。本文を外部サービスへ送りません。</div>
+  <div id="updateBanner" style="display:none;background:#eaf3fd;border:1px solid #7aa7d9;border-radius:8px;padding:10px 14px;margin:12px 0"></div>
   <div id="guide">確認中です…</div>
 
   <section id="setupSection">
@@ -1029,6 +1129,50 @@ $("copyLog").onclick = async () => {
   try { await navigator.clipboard.writeText($("log").value); }
   catch (e) { document.execCommand("copy"); }
 };
+let updateBannerKey = "";
+function showUpdateBanner(html, key) {
+  if (updateBannerKey === key) return;
+  updateBannerKey = key;
+  const banner = $("updateBanner");
+  banner.innerHTML = html;
+  banner.style.display = html ? "" : "none";
+}
+function renderUpdate(s) {
+  const u = s.update;
+  if (!u || !u.update_available) { showUpdateBanner("", "none"); return; }
+  showUpdateBanner(
+    "宅訳の新しい版 " + u.latest + " があります（現在の版は " + u.current + " です）。自動では置き換えません。 " +
+    '<a href="' + u.url + '" target="_blank" rel="noopener">配布ページを開く</a> ' +
+    '<button type="button" id="updateLater">あとで</button> ' +
+    '<button type="button" id="updateSkip">この版は知らせない</button> ' +
+    '<button type="button" id="updateDisable">起動時の確認を止める</button>',
+    "update:" + u.latest);
+  $("updateLater").onclick = () => showUpdateBanner("", "later:" + u.latest);
+  $("updateSkip").onclick = async () => { await api("/api/update-check", {action: "skip", version: u.latest}); showUpdateBanner("", "skip:" + u.latest); };
+  $("updateDisable").onclick = async () => { await api("/api/update-check", {action: "disable"}); showUpdateBanner("", "disable"); };
+}
+$("checkUpdate").onclick = async () => {
+  $("checkUpdate").disabled = true;
+  showUpdateBanner("新しい版を確認しています…", "checking:" + Date.now());
+  const data = await api("/api/update-check", {action: "check"});
+  $("checkUpdate").disabled = false;
+  const u = data.update;
+  if (!u || !u.latest) {
+    showUpdateBanner('新しい版を確認できませんでした。接続できない場合は、作業はそのまま続けられます。 <button type="button" id="updateClose">閉じる</button>', "failed:" + Date.now());
+    $("updateClose").onclick = () => showUpdateBanner("", "closed");
+  } else if (u.update_available) {
+    updateBannerKey = "";
+    renderUpdate({update: u});
+  } else {
+    showUpdateBanner("新しい版はありません。現在の版（" + u.current + "）が最新です。" +
+      (u.enabled ? "" : "起動時の確認は止めてあります。") + " " +
+      (u.enabled ? "" : '<button type="button" id="updateEnable">起動時に確認する</button> ') +
+      '<button type="button" id="updateClose">閉じる</button>', "latest:" + Date.now());
+    $("updateClose").onclick = () => showUpdateBanner("", "closed");
+    const enable = $("updateEnable");
+    if (enable) enable.onclick = async () => { await api("/api/update-check", {action: "enable"}); showUpdateBanner("", "enabled"); };
+  }
+};
 function guideText(s) {
   const busy = s.status === "setup" || s.status === "running";
   if (s.status === "setup") return "セットアップ中です。終わるまでお待ちください。中断する場合は「中断」を押してください。";
@@ -1050,6 +1194,7 @@ async function refresh() {
   state = await res.json();
   const s = state;
   $("version").textContent = "v" + s.version + "（" + s.os + " / " + s.arch + "）";
+  renderUpdate(s);
   if (!settingsLoaded) {
     $("sourceLang").value = s.settings.source_lang;
     $("targetLang").value = s.settings.target_lang;
@@ -1183,6 +1328,10 @@ def make_handler(job: Job, token: str):
                 payload = {}
             if parsed.path == "/api/settings":
                 self._send_json({"ok": True, "settings": job.save_settings(payload)})
+            elif parsed.path == "/api/update-check":
+                self._send_json({"ok": True, "update": job.update_action(
+                    str(payload.get("action", "")),
+                    str(payload.get("version", "")))})
             elif parsed.path == "/api/setup":
                 ok = job.start_setup()
                 self._send_json({"ok": ok,
@@ -1259,6 +1408,7 @@ def main() -> int:
     root = data_dir()
     root.mkdir(parents=True, exist_ok=True)
     job = Job(root)
+    job.start_update_check()
     token = secrets.token_urlsafe(24)
     server = None
     for port in range(args.port, args.port + 20):

@@ -15,10 +15,12 @@ if ! command -v swiftc >/dev/null 2>&1; then
 fi
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ja.lproj"
 
 swiftc -O -o "$APP/Contents/MacOS/RonbunHonyaku" main.swift -framework Cocoa
 cp Info.plist "$APP/Contents/Info.plist"
+cp ja.lproj/InfoPlist.strings ja.lproj/Localizable.strings \
+  "$APP/Contents/Resources/ja.lproj/"
 
 # 初回セットアップ一式を同梱（スクリプト本体は初回起動時に
 # ~/pdf-translate へ配置され、以後はそちらが実体になります）
@@ -46,6 +48,7 @@ fi
 
 # 自分のMacで動かすための簡易署名
 codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo "完成しました: $PWD/$APP"
 echo "まずこのフォルダ内のアプリを開いて動作を確認してください。"
